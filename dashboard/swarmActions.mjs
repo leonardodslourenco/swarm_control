@@ -1,10 +1,357 @@
-// Stub D-03: Swarm Actions & Architect Generator (to be implemented by Swarm Executor D-03)
-export function buildArchitectPrompt() {
-  throw new Error("Not implemented: D-03");
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export function buildArchitectPrompt({ goal, stack = "", constraints = "", testCmd = "npm test" }) {
+  if (typeof goal !== "string" || goal.trim() === "") {
+    throw new TypeError("goal must be a non-empty string");
+  }
+
+  return `Você é o Arquiteto do Swarm. Gere os 3 ficheiros do Blackboard (.swarm/SPEC.md, .swarm/CONTRACTS.md, .swarm/TASKS.json) para o objetivo abaixo.
+
+## Objetivo
+${goal.trim()}
+
+## Stack Tecnológica
+${stack.trim() || "Não especificada"}
+
+## Restrições
+${constraints.trim() || "Nenhuma"}
+
+## Comando de Testes
+${testCmd.trim()}
+
+---
+
+## Regras Obrigatórias (Topologia em Diamante)
+
+1. **Máximo 3 tarefas paralelas** por vaga (wave), com **allowed_files 100% disjuntos** entre si.
+2. **Contratos congelados** — não altere assinaturas, formatos de retorno ou invariantes definidas em CONTRACTS.md.
+3. **verify_cmd determinístico** — cada tarefa deve ter um comando que passa/falha sem ambiguidade (ex: \`node --test tests/...\`).
+4. **Portão 1** — O executor deve rodar \`verify_cmd\` e só declarar PASS se sair com código 0.
+5. **Portão 2** — Critic revisa independentemente; apenas VEREDICTO: APROVADO integra.
+6. **Circuit Breaker** — Após 3 tentativas (falha Portão 1 ou REJEITADO), tarefa vai para \`blocked\`.
+
+## Formato de Saída Obrigatório
+
+Responda **exclusivamente** com os 3 blocos abaixo, **sem texto extra**, usando exatamente estes delimitadores:
+
+===FILE: .swarm/SPEC.md===
+<conteúdo completo do SPEC.md>
+
+===FILE: .swarm/CONTRACTS.md===
+<conteúdo completo do CONTRACTS.md>
+
+===FILE: .swarm/TASKS.json===
+<conteúdo completo do TASKS.json como JSON válido>
+
+O TASKS.json deve ter a estrutura:
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "T-XX",
+      "title": "Título curto",
+      "status": "pending",
+      "depends_on": [],
+      "allowed_files": ["caminho/arquivo.ext"],
+      "verify_cmd": "node --test tests/...",
+      "attempts": 0
+    }
+  ]
+}`;
 }
-export function parseArchitectOutput() {
-  throw new Error("Not implemented: D-03");
+
+function stripMarkdownFences(text) {
+  return text
+    .replace(/^```[a-zA-Z]*\n/, "")
+    .replace(/\n```$/, "")
+    .replace(/^```\n/, "")
+    .replace(/\n```$/, "");
 }
-export function createActionRunner() {
-  throw new Error("Not implemented: D-03");
+
+function extractBlock(rawText, startDelimiter, endDelimiter) {
+  const startIdx = rawText.indexOf(startDelimiter);
+  if (startIdx === -1) return null;
+  const contentStart = startIdx + startDelimiter.length;
+  const endIdx = endDelimiter ? rawText.indexOf(endDelimiter, contentStart) : rawText.length;
+  if (endIdx === -1) return null;
+  return rawText.slice(contentStart, endIdx).trim();
+}
+
+export function parseArchitectOutput(rawText) {
+  const specDelimiter = "===FILE: .swarm/SPEC.md===";
+  const contractsDelimiter = "===FILE: .swarm/CONTRACTS.md===";
+  const tasksDelimiter = "===FILE: .swarm/TASKS.json===";
+
+  if (!rawText.includes(specDelimiter) || !rawText.includes(contractsDelimiter) || !rawText.includes(tasksDelimiter)) {
+    return { ok: false, error: "Delimitadores obrigatórios ausentes" };
+  }
+
+  const spec = stripMarkdownFences(extractBlock(rawText, specDelimiter, contractsDelimiter) || "");
+  const contracts = stripMarkdownFences(extractBlock(rawText, contractsDelimiter, tasksDelimiter) || "");
+  const tasksJsonRaw = stripMarkdownFences(extractBlock(rawText, tasksDelimiter, null) || "");
+
+  let tasksJson;
+  let tasks;
+  try {
+    tasksJson = JSON.parse(tasksJsonRaw);
+    if (!tasksJson || !Array.isArray(tasksJson.tasks)) {
+      return { ok: false, error: "TASKS.json deve conter { tasks: [] }" };
+    }
+    tasks = tasksJson.tasks;
+  } catch (e) {
+    return { ok: false, error: `TASKS.json inválido: ${e.message}` };
+  }
+
+  return { ok: true, spec, contracts, tasksJson: tasksJsonRaw, tasks };
+}
+
+function readToken(tokenPath) {
+  try {
+    return readFileSync(tokenPath, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function createActionRunner(options = {}) {
+  const { spawnFn, tokenPath } = options;
+  const jobs = new Map();
+  let jobCounter = 0;
+  const listeners = new Map();
+
+  function createJob(type, projectPath, meta = {}) {
+    const id = `job-${++jobCounter}-${Date.now()}`;
+    const job = {
+      id,
+      type,
+      projectPath,
+      status: "running",
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      exitCode: null,
+      logs: [],
+      result: null,
+      ...meta,
+    };
+    jobs.set(id, job);
+    return { jobId: id, job };
+  }
+
+  function appendLog(jobId, line) {
+    const job = jobs.get(jobId);
+    if (job) {
+      job.logs.push(line);
+      emit(jobId, "log", line);
+    }
+  }
+
+  function setStatus(jobId, status, exitCode = null) {
+    const job = jobs.get(jobId);
+    if (job) {
+      job.status = status;
+      job.finishedAt = new Date().toISOString();
+      job.exitCode = exitCode;
+      emit(jobId, "status", { status, exitCode });
+    }
+  }
+
+  function emit(jobId, event, data) {
+    const jobListeners = listeners.get(jobId);
+    if (jobListeners) {
+      for (const listener of jobListeners) {
+        try {
+          listener({ event, data });
+        } catch {
+          // ignore listener errors
+        }
+      }
+    }
+  }
+
+  function runCommand(cmd, args, cwd, env = {}) {
+    return new Promise((resolve) => {
+      const child = spawnFn
+        ? spawnFn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] })
+        : spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+
+      let stdout = "";
+      let stderr = "";
+
+      child.stdout?.on("data", (chunk) => {
+        const str = chunk.toString();
+        stdout += str;
+        for (const line of str.split("\n")) {
+          if (line) appendLog(jobId, line);
+        }
+      });
+
+      child.stderr?.on("data", (chunk) => {
+        const str = chunk.toString();
+        stderr += str;
+        for (const line of str.split("\n")) {
+          if (line) appendLog(jobId, `[stderr] ${line}`);
+        }
+      });
+
+      child.on("close", (code) => {
+        resolve({ code: code ?? 0, stdout, stderr });
+      });
+
+      child.on("error", (err) => {
+        appendLog(jobId, `[spawn error] ${err.message}`);
+        resolve({ code: 1, stdout, stderr: err.message });
+      });
+    });
+  }
+
+  let jobId;
+
+  function runSwarm({ projectPath, mode }) {
+    const validModes = ["dry-run", "wave", "all"];
+    if (!validModes.includes(mode)) {
+      throw new Error(`Invalid mode: ${mode}. Must be one of: ${validModes.join(", ")}`);
+    }
+
+    const { jobId: id } = createJob("swarm", projectPath, { mode });
+    jobId = id;
+
+    runCommand("node", ["scripts/swarm-run.mjs", `--${mode}`], projectPath)
+      .then(({ code }) => {
+        setStatus(id, code === 0 ? "done" : "failed", code);
+      })
+      .catch((err) => {
+        appendLog(id, `[error] ${err.message}`);
+        setStatus(id, "failed", 1);
+      });
+
+    return { jobId: id, job: jobs.get(id) };
+  }
+
+  function runTests({ projectPath }) {
+    const { jobId: id } = createJob("tests", projectPath);
+    jobId = id;
+
+    runCommand("npm", ["test"], projectPath)
+      .then(({ code }) => {
+        setStatus(id, code === 0 ? "done" : "failed", code);
+      })
+      .catch((err) => {
+        appendLog(id, `[error] ${err.message}`);
+        setStatus(id, "failed", 1);
+      });
+
+    return { jobId: id, job: jobs.get(id) };
+  }
+
+  function generateContext({ projectPath, goal, stack, constraints, testCmd }) {
+    const prompt = buildArchitectPrompt({ goal, stack, constraints, testCmd });
+    const token = tokenPath ? readToken(tokenPath) : "";
+
+    const { jobId: id } = createJob("generate-context", projectPath, { goal });
+    jobId = id;
+
+    const env = {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:20128",
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_AUTH_TOKEN: token,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "swarm-exec",
+    };
+
+    const child = spawnFn
+      ? spawnFn("claude", ["--model", "sonnet", "--max-turns", "3", "-p"], {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+      : spawn("claude", ["--model", "sonnet", "--max-turns", "3", "-p"], {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        });
+
+    child.stdin?.write(prompt);
+    child.stdin?.end();
+
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout?.on("data", (chunk) => {
+      const str = chunk.toString();
+      stdout += str;
+      for (const line of str.split("\n")) {
+        if (line) appendLog(id, line);
+      }
+    });
+
+    child.stderr?.on("data", (chunk) => {
+      const str = chunk.toString();
+      stderr += str;
+      for (const line of str.split("\n")) {
+        if (line) appendLog(id, `[stderr] ${line}`);
+      }
+    });
+
+    child.on("close", (code) => {
+      if (code === 0) {
+        const parsed = parseArchitectOutput(stdout);
+        jobs.get(id).result = parsed;
+        setStatus(id, parsed.ok ? "done" : "failed", parsed.ok ? 0 : 1);
+      } else {
+        appendLog(id, `[exit code ${code}] ${stderr}`);
+        setStatus(id, "failed", code);
+      }
+    });
+
+    child.on("error", (err) => {
+      appendLog(id, `[spawn error] ${err.message}`);
+      setStatus(id, "failed", 1);
+    });
+
+    return { jobId: id, job: jobs.get(id) };
+  }
+
+  function openTerminal({ projectPath }) {
+    try {
+      if (spawnFn) {
+        spawnFn("powershell.exe", [], { cwd: projectPath, detached: true, stdio: "ignore", windowsHide: false });
+      } else {
+        spawn("powershell.exe", [], { cwd: projectPath, detached: true, stdio: "ignore", windowsHide: false }).unref?.();
+      }
+      return { ok: true, message: `Terminal aberto em ${projectPath}` };
+    } catch (e) {
+      return { ok: false, message: `Falha ao abrir terminal: ${e.message}` };
+    }
+  }
+
+  function getJob(id) {
+    return jobs.get(id) || null;
+  }
+
+  function listJobs() {
+    return Array.from(jobs.values()).sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+  }
+
+  function subscribe(id, listener) {
+    if (!listeners.has(id)) listeners.set(id, new Set());
+    listeners.get(id).add(listener);
+    return () => {
+      const set = listeners.get(id);
+      if (set) set.delete(listener);
+    };
+  }
+
+  return {
+    runSwarm,
+    runTests,
+    generateContext,
+    openTerminal,
+    getJob,
+    listJobs,
+    subscribe,
+  };
 }
