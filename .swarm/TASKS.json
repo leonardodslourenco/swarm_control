@@ -29,7 +29,7 @@
       "id": "T-03",
       "title": "Implementar buildSummaryReport em src/report.mjs",
       "description": "Implementar buildSummaryReport({ title, body, scores }) em src/report.mjs integrando computeStats de ./mathUtils.mjs e slugify/wordFrequency de ./textUtils.mjs conforme .swarm/CONTRACTS.md.",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "T-01",
         "T-02"
