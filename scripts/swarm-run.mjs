@@ -101,6 +101,35 @@ function validateDag(tasks) {
     if ((state.get(t.id) || 0) === 0) dfs(t.id, [t.id]);
   }
 
+  // Catch-22 guard: detect independent parallel tasks sharing the exact same verify_cmd
+  const isAncestor = (a, b, seen = new Set()) => {
+    const task = byId.get(b);
+    for (const dep of task?.depends_on || []) {
+      if (dep === a) return true;
+      if (!seen.has(dep)) {
+        seen.add(dep);
+        if (isAncestor(a, dep, seen)) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = 0; i < tasks.length; i++) {
+    for (let j = i + 1; j < tasks.length; j++) {
+      const a = tasks[i];
+      const b = tasks[j];
+      if (
+        a.verify_cmd &&
+        a.verify_cmd.trim() === (b.verify_cmd || "").trim() &&
+        !isAncestor(a.id, b.id) &&
+        !isAncestor(b.id, a.id)
+      ) {
+        errors.push(
+          `Catch-22 detetado: tarefas paralelas '${a.id}' e '${b.id}' partilham o mesmo verify_cmd ('${a.verify_cmd}'). Separa os testes ou junta-as numa única tarefa.`
+        );
+      }
+    }
+  }
+
   return errors;
 }
 

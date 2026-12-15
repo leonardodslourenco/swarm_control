@@ -29,7 +29,7 @@ ${testCmd.trim()}
 
 1. **Máximo 3 tarefas paralelas** por vaga (wave), com **allowed_files 100% disjuntos** entre si.
 2. **Contratos congelados** — não altere assinaturas, formatos de retorno ou invariantes definidas em CONTRACTS.md.
-3. **verify_cmd determinístico** — cada tarefa deve ter um comando que passa/falha sem ambiguidade (ex: \`node --test tests/...\`).
+3. **verify_cmd determinístico e isolado** — cada tarefa paralela DEVE ter o seu próprio ficheiro de teste (NUNCA atribuas o mesmo verify_cmd a 2 tarefas paralelas independentes; ficheiros fortemente acoplados como index.html, styles.css e app.js devem ficar juntos numa única tarefa).
 4. **Portão 1** — O executor deve rodar \`verify_cmd\` e só declarar PASS se sair com código 0.
 5. **Portão 2** — Critic revisa independentemente; apenas VEREDICTO: APROVADO integra.
 6. **Circuit Breaker** — Após 3 tentativas (falha Portão 1 ou REJEITADO), tarefa vai para \`blocked\`.
