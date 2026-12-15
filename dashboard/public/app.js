@@ -691,12 +691,29 @@
 
   async function runSwarmAction(mode, mirrorToChat = false) {
     if (!state.activeProject) return;
-    $("live-logs").textContent = `=== swarm-run.mjs --${mode} ===`;
+    $("live-logs").textContent = `=== A iniciar (${mode}) ===`;
+
+    // Auto-commit pending files before --wave or --all so the user never hits "git status não está limpo"
+    if (mode !== "dry-run") {
+      try {
+        const c = await api("/api/projects/commit-all", {
+          method: "POST",
+          body: JSON.stringify({
+            path: state.activeProject.path,
+            message: "chore(swarm): auto-save before running tasks",
+          }),
+        });
+        if (c.committed) appendLogLine("✔ Alterações guardadas automaticamente antes de arrancar.");
+      } catch (err) {
+        appendLogLine(`[aviso] Auto-save git: ${err.message}`);
+      }
+    }
+
     let chatMsg = null;
     if (mirrorToChat) {
       const msgs = getActiveMessages();
       msgs.push({ role: "user", text: `/${mode}` });
-      chatMsg = { role: "assistant", text: `A executar swarm-run.mjs --${mode}...`, meta: "Swarm Runner", streaming: true };
+      chatMsg = { role: "assistant", text: `A executar (${mode})...`, meta: "Agentes", streaming: true };
       msgs.push(chatMsg);
       renderChat();
     }
