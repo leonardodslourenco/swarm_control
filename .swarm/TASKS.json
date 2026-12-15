@@ -6,14 +6,13 @@
       "id": "D-01",
       "title": "Implementar controlo do OmniRoute em dashboard/omnirouteControl.mjs",
       "description": "Implementar getOmniRouteStatus, startOmniRoute, stopOmniRoute e listCombos em dashboard/omnirouteControl.mjs seguindo rigorosamente a secção 1 de .swarm/CONTRACTS.md. Garantir bloqueio de hosts não-loopback e nunca expor tokens.",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "allowed_files": [
         "dashboard/omnirouteControl.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/omnirouteControl.test.mjs",
-      "attempts": 2,
-      "last_feedback": "Crítico rejeitou:\nError: Reached max turns (8)"
+      "attempts": 2
     },
     {
       "id": "D-02",
@@ -31,14 +30,15 @@
       "id": "D-03",
       "title": "Implementar ações do Swarm e Arquiteto em dashboard/swarmActions.mjs",
       "description": "Implementar buildArchitectPrompt, parseArchitectOutput e createActionRunner em dashboard/swarmActions.mjs seguindo rigorosamente a secção 3 de .swarm/CONTRACTS.md. Garantir isolamento de variáveis do OmniRoute sem nunca registar tokens nos logs.",
-      "status": "pending",
+      "status": "blocked",
       "depends_on": [],
       "allowed_files": [
         "dashboard/swarmActions.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/swarmActions.test.mjs",
-      "attempts": 2,
-      "last_feedback": "Executor falhou (exit 1): Claude Code doesn't recognize the model \"swarm-exec\", so it assumes a context window of 1m tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id to set the window.\n[claude-code:unrecognized_model] {\"model\":\"swarm-exec\",\"query_source\":\"sdk\"}"
+      "attempts": 3,
+      "last_feedback": "Crítico rejeitou:\nError: Reached max turns (8)",
+      "blocked_reason": "Crítico rejeitou:\nError: Reached max turns (8)"
     },
     {
       "id": "D-04",
