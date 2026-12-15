@@ -775,7 +775,68 @@
     });
   }
 
+  // ---------------- Floating Viewport-Clamped Tooltips ----------------
+  function initTooltips() {
+    const tip = document.createElement("div");
+    tip.id = "ui-tooltip";
+    tip.setAttribute("role", "tooltip");
+    document.body.appendChild(tip);
+
+    let activeEl = null;
+
+    function show(el) {
+      const text = el.getAttribute("data-tip");
+      if (!text) return;
+      activeEl = el;
+      tip.textContent = text;
+      tip.style.left = "0px";
+      tip.style.top = "0px";
+      tip.classList.add("visible");
+
+      const rect = el.getBoundingClientRect();
+      const tipRect = tip.getBoundingClientRect();
+      const pad = 10;
+
+      // Prefer below for topbar/drawer-top items, above otherwise
+      const preferBottom =
+        (el.getAttribute("data-tip-pos") || "").startsWith("bottom") || rect.top < tipRect.height + 20;
+
+      let top = preferBottom ? rect.bottom + 8 : rect.top - tipRect.height - 8;
+      if (top + tipRect.height > window.innerHeight - pad) {
+        top = rect.top - tipRect.height - 8;
+      }
+      if (top < pad) top = pad;
+
+      let left = rect.left + rect.width / 2 - tipRect.width / 2;
+      if (left < pad) left = pad;
+      if (left + tipRect.width > window.innerWidth - pad) {
+        left = window.innerWidth - tipRect.width - pad;
+      }
+
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    }
+
+    function hide() {
+      activeEl = null;
+      tip.classList.remove("visible");
+    }
+
+    document.addEventListener("mouseover", (e) => {
+      const target = e.target.closest?.("[data-tip]");
+      if (target && target !== activeEl) show(target);
+    });
+    document.addEventListener("mouseout", (e) => {
+      if (!activeEl) return;
+      const related = e.relatedTarget;
+      if (!related || !activeEl.contains(related)) hide();
+    });
+    document.addEventListener("mousedown", hide);
+    window.addEventListener("scroll", hide, true);
+  }
+
   // Boot
+  initTooltips();
   wireEvents();
   refreshOmniRoute();
   loadProjects();
