@@ -244,13 +244,18 @@ function runClaudeHeadless({ cliArgs, prompt, cwd, env }) {
 
 async function runSingleTask(task, baseBranch, token) {
   const branch = `swarm/${task.id.toLowerCase()}`;
-  const wtPath = path.join(WORKTREES_DIR, task.id);
+  let wtPath = path.join(WORKTREES_DIR, task.id);
 
-  // Clean stale worktree/branch thoroughly (Windows safe)
+  // Clean stale worktree/branch thoroughly (Windows EPERM-safe)
   runGit(["worktree", "remove", "--force", wtPath]);
   runGit(["worktree", "prune"]);
   if (fs.existsSync(wtPath)) {
-    fs.rmSync(wtPath, { recursive: true, force: true });
+    try {
+      fs.rmSync(wtPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch {
+      // Windows file lock fallback: use a fresh unique worktree directory
+      wtPath = path.join(WORKTREES_DIR, `${task.id}-${Date.now()}`);
+    }
   }
   runGit(["branch", "-D", branch]);
 
