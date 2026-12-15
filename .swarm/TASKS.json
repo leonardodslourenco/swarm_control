@@ -12,21 +12,20 @@
         "dashboard/omnirouteControl.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/omnirouteControl.test.mjs",
-      "attempts": 1,
+      "attempts": 2,
       "last_feedback": "Crítico rejeitou:\nError: Reached max turns (8)"
     },
     {
       "id": "D-02",
       "title": "Implementar gestor de projetos e Blackboard em dashboard/projectManager.mjs",
       "description": "Implementar listRegisteredProjects, registerProject, createAndScaffoldProject, readBlackboard, writeBlackboardFiles e commitBlackboard em dashboard/projectManager.mjs seguindo rigorosamente a secção 2 de .swarm/CONTRACTS.md.",
-      "status": "pending",
+      "status": "done",
       "depends_on": [],
       "allowed_files": [
         "dashboard/projectManager.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/projectManager.test.mjs",
-      "attempts": 1,
-      "last_feedback": "Crítico rejeitou:\nError: Reached max turns (8)"
+      "attempts": 1
     },
     {
       "id": "D-03",
@@ -38,7 +37,7 @@
         "dashboard/swarmActions.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/swarmActions.test.mjs",
-      "attempts": 1,
+      "attempts": 2,
       "last_feedback": "Executor falhou (exit 1): Claude Code doesn't recognize the model \"swarm-exec\", so it assumes a context window of 1m tokens. Update Claude Code, or see https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id to set the window.\n[claude-code:unrecognized_model] {\"model\":\"swarm-exec\",\"query_source\":\"sdk\"}"
     },
     {
