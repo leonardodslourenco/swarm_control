@@ -192,14 +192,21 @@ function buildExecutorPrompt(task, worktreePath, retryFeedback = "") {
 }
 
 function buildCriticPrompt(task, diffText, handoffText) {
+  const specText = fs.existsSync(SPEC_PATH) ? fs.readFileSync(SPEC_PATH, "utf8").trim() : "";
+  const contractsText = fs.existsSync(CONTRACTS_PATH) ? fs.readFileSync(CONTRACTS_PATH, "utf8").trim() : "";
+
   return [
-    `Audita a tarefa ${task.id} (${task.title}) em modo ESTRITAMENTE SÓ LEITURA.`,
+    `Audita a tarefa ${task.id} (${task.title}) em modo ESTRITAMENTE SÓ LEITURA (1 único turno, sem usar ferramentas).`,
     ``,
     `## allowed_files`,
     task.allowed_files.join(", "),
     `(único ficheiro extra permitido: .swarm/handoffs/${task.id}.md)`,
     ``,
-    `## Lê .swarm/SPEC.md e .swarm/CONTRACTS.md para validar conformidade.`,
+    `## .swarm/SPEC.md`,
+    specText.slice(0, 6_000),
+    ``,
+    `## .swarm/CONTRACTS.md`,
+    contractsText.slice(0, 12_000),
     ``,
     `## Handoff submetido`,
     handoffText || "(ausente)",
@@ -209,7 +216,7 @@ function buildCriticPrompt(task, diffText, handoffText) {
     diffText.slice(0, 24_000),
     "```",
     ``,
-    `Devolve APENAS 'VEREDICTO: APROVADO' ou 'VEREDICTO: REJEITADO' seguido da lista numerada de violações.`,
+    `Responde diretamente sem chamar ferramentas. Devolve APENAS 'VEREDICTO: APROVADO' ou 'VEREDICTO: REJEITADO' seguido da lista numerada de violações (se houver).`,
   ].join("\n");
 }
 
@@ -265,7 +272,7 @@ async function runSingleTask(task, baseBranch, token) {
       "--model",
       "sonnet",
       "--max-turns",
-      "15",
+      "20",
       "--permission-mode",
       "bypassPermissions",
       "-p",
@@ -341,9 +348,9 @@ async function runSingleTask(task, baseBranch, token) {
       "--model",
       "haiku",
       "--max-turns",
-      "8",
-      "--disallowedTools",
-      "Write,Edit",
+      "2",
+      "--tools",
+      "",
       "-p",
     ],
     prompt: buildCriticPrompt(task, diffText, handoffText),

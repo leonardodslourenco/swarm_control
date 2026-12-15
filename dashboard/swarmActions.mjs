@@ -172,11 +172,17 @@ export function createActionRunner(options = {}) {
     }
   }
 
-  function runCommand(cmd, args, cwd, env = {}) {
+  function runCommand(id, cmd, args, cwd, env = {}) {
     return new Promise((resolve) => {
       const child = spawnFn
         ? spawnFn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] })
-        : spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        : spawn(cmd, args, {
+            cwd,
+            env: { ...process.env, ...env },
+            shell: process.platform === "win32",
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          });
 
       let stdout = "";
       let stderr = "";
@@ -185,7 +191,7 @@ export function createActionRunner(options = {}) {
         const str = chunk.toString();
         stdout += str;
         for (const line of str.split("\n")) {
-          if (line) appendLog(jobId, line);
+          if (line) appendLog(id, line);
         }
       });
 
@@ -193,7 +199,7 @@ export function createActionRunner(options = {}) {
         const str = chunk.toString();
         stderr += str;
         for (const line of str.split("\n")) {
-          if (line) appendLog(jobId, `[stderr] ${line}`);
+          if (line) appendLog(id, `[stderr] ${line}`);
         }
       });
 
@@ -202,13 +208,11 @@ export function createActionRunner(options = {}) {
       });
 
       child.on("error", (err) => {
-        appendLog(jobId, `[spawn error] ${err.message}`);
+        appendLog(id, `[spawn error] ${err.message}`);
         resolve({ code: 1, stdout, stderr: err.message });
       });
     });
   }
-
-  let jobId;
 
   function runSwarm({ projectPath, mode }) {
     const validModes = ["dry-run", "wave", "all"];
@@ -217,9 +221,8 @@ export function createActionRunner(options = {}) {
     }
 
     const { jobId: id } = createJob("swarm", projectPath, { mode });
-    jobId = id;
 
-    runCommand("node", ["scripts/swarm-run.mjs", `--${mode}`], projectPath)
+    runCommand(id, "node", ["scripts/swarm-run.mjs", `--${mode}`], projectPath)
       .then(({ code }) => {
         setStatus(id, code === 0 ? "done" : "failed", code);
       })
@@ -233,9 +236,8 @@ export function createActionRunner(options = {}) {
 
   function runTests({ projectPath }) {
     const { jobId: id } = createJob("tests", projectPath);
-    jobId = id;
 
-    runCommand("npm", ["test"], projectPath)
+    runCommand(id, "npm", ["test"], projectPath)
       .then(({ code }) => {
         setStatus(id, code === 0 ? "done" : "failed", code);
       })
@@ -249,10 +251,10 @@ export function createActionRunner(options = {}) {
 
   function generateContext({ projectPath, goal, stack, constraints, testCmd }) {
     const prompt = buildArchitectPrompt({ goal, stack, constraints, testCmd });
-    const token = tokenPath ? readToken(tokenPath) : "";
+    const resolvedTokenPath = tokenPath || join(homedir(), ".config", "omniroute", "token");
+    const token = readToken(resolvedTokenPath);
 
     const { jobId: id } = createJob("generate-context", projectPath, { goal });
-    jobId = id;
 
     const env = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:20128",
@@ -270,6 +272,7 @@ export function createActionRunner(options = {}) {
       : spawn("claude", ["--model", "sonnet", "--max-turns", "3", "-p"], {
           cwd: projectPath,
           env: { ...process.env, ...env },
+          shell: process.platform === "win32",
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         });

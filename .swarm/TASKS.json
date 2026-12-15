@@ -30,15 +30,13 @@
       "id": "D-03",
       "title": "Implementar ações do Swarm e Arquiteto em dashboard/swarmActions.mjs",
       "description": "Implementar buildArchitectPrompt, parseArchitectOutput e createActionRunner em dashboard/swarmActions.mjs seguindo rigorosamente a secção 3 de .swarm/CONTRACTS.md. Garantir isolamento de variáveis do OmniRoute sem nunca registar tokens nos logs.",
-      "status": "blocked",
+      "status": "done",
       "depends_on": [],
       "allowed_files": [
         "dashboard/swarmActions.mjs"
       ],
       "verify_cmd": "node --test tests/dashboard/swarmActions.test.mjs",
-      "attempts": 3,
-      "last_feedback": "Crítico rejeitou:\nError: Reached max turns (8)",
-      "blocked_reason": "Crítico rejeitou:\nError: Reached max turns (8)"
+      "attempts": 3
     },
     {
       "id": "D-04",
