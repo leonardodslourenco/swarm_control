@@ -1,5 +1,104 @@
 <!DOCTYPE html>
-<html lang="pt">
-<head><meta charset="UTF-8"><title>Swarm Dashboard (Stub)</title></head>
-<body><main id="app">Stub D-05</main></body>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Swarm Control Dashboard</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <header class="header">
+      <h1>Swarm Control Dashboard</h1>
+      <div id="omniroute-status" class="badge offline">OmniRoute: Offline</div>
+    </header>
+
+    <div class="main-layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <h2>OmniRoute</h2>
+          <div id="omniroute-combos" class="combos"></div>
+          <div class="button-group">
+            <button id="btn-omni-start" class="btn btn-primary">Arrancar OmniRoute</button>
+            <button id="btn-omni-stop" class="btn btn-danger">Parar OmniRoute</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Projetos</h2>
+          <ul id="project-list" class="project-list"></ul>
+          <div class="button-group">
+            <button id="btn-register-project" class="btn btn-secondary">Registar Projeto</button>
+            <button id="btn-create-project" class="btn btn-primary">Criar Novo Projeto</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Gerador de Contexto (Arquiteto)</h2>
+          <form id="architect-form">
+            <div class="form-group">
+              <label for="arch-goal">Objetivo *</label>
+              <textarea id="arch-goal" required placeholder="Descreva o objetivo do projeto..."></textarea>
+            </div>
+            <div class="form-group">
+              <label for="arch-stack">Stack Tecnológica</label>
+              <input type="text" id="arch-stack" placeholder="Ex: Node.js, TypeScript, React">
+            </div>
+            <div class="form-group">
+              <label for="arch-constraints">Restrições</label>
+              <textarea id="arch-constraints" placeholder="Restrições arquiteturais, NFRs..."></textarea>
+            </div>
+            <div class="form-group">
+              <label for="arch-test-cmd">Comando de Testes</label>
+              <input type="text" id="arch-test-cmd" value="npm test">
+            </div>
+            <button type="submit" id="btn-generate-context" class="btn btn-primary">Gerar Contexto</button>
+          </form>
+        </section>
+      </aside>
+
+      <main class="main-content">
+        <section class="panel" id="tasks-panel">
+          <h2>Tarefas e Execução</h2>
+          <div id="tasks-container" class="tasks-container"></div>
+          <div class="button-group">
+            <button id="btn-dry-run" class="btn btn-secondary">Dry Run</button>
+            <button id="btn-run-wave" class="btn btn-primary">Executar Vaga</button>
+            <button id="btn-run-all" class="btn btn-primary">Executar Tudo</button>
+            <button id="btn-run-tests" class="btn btn-secondary">Executar Testes</button>
+            <button id="btn-open-terminal" class="btn btn-secondary">Abrir Terminal</button>
+          </div>
+        </section>
+
+        <section class="panel" id="blackboard-panel">
+          <h2>Blackboard (Edição)</h2>
+          <div class="editor-tabs">
+            <button type="button" class="tab-btn active" data-tab="editor-spec">SPEC.md</button>
+            <button type="button" class="tab-btn" data-tab="editor-contracts">CONTRACTS.md</button>
+            <button type="button" class="tab-btn" data-tab="editor-tasks">TASKS.json</button>
+          </div>
+          <textarea id="editor-spec" class="editor-content active"></textarea>
+          <textarea id="editor-contracts" class="editor-content"></textarea>
+          <textarea id="editor-tasks" class="editor-content"></textarea>
+          <div class="button-group">
+            <button id="btn-save-blackboard" class="btn btn-primary">Guardar Blackboard</button>
+            <button id="btn-commit-blackboard" class="btn btn-secondary">Commit Blackboard</button>
+          </div>
+        </section>
+
+        <section class="panel" id="handoffs-panel">
+          <h2>Handoffs</h2>
+          <div id="handoffs-container" class="handoffs-container"></div>
+        </section>
+
+        <section class="panel" id="logs-panel">
+          <h2>Logs em Tempo Real</h2>
+          <div id="live-logs" class="live-logs"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
 </html>
