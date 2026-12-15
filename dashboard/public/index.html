@@ -1,101 +1,212 @@
 <!DOCTYPE html>
-<html lang="pt-PT">
+<html lang="pt">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Swarm Control Dashboard</title>
+  <title>Swarm Control — Local Chat & Orchestrator</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="app-container">
-    <header class="header">
-      <h1>Swarm Control Dashboard</h1>
-      <div id="omniroute-status" class="badge offline">OmniRoute: Offline</div>
+  <div class="app-shell">
+    <!-- Top Bar: Brand + OmniRoute Gateway Control + Swarm Drawer Toggle -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark">◈</span>
+          <span class="brand-name">Swarm Control</span>
+        </div>
+        <div class="omni-bar">
+          <span id="omniroute-status" class="status-pill offline">● OmniRoute: a verificar...</span>
+          <button id="btn-omni-start" class="btn btn-sm btn-primary" title="Arrancar OmniRoute em 127.0.0.1:20128">Arrancar</button>
+          <button id="btn-omni-stop" class="btn btn-sm btn-ghost" title="Parar OmniRoute">Parar</button>
+          <a href="http://127.0.0.1:20128" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">OmniRoute ↗</a>
+          <div id="omniroute-combos" class="combos-inline"></div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-new-chat" class="btn btn-sm btn-ghost" title="Limpar contexto do chat (/clear)">+ Novo Chat</button>
+        <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" title="Abrir Painel Swarm (DAG, Blackboard, Handoffs)">
+          Painel Swarm <span id="drawer-task-badge" class="pill-count">0/0</span>
+        </button>
+      </div>
     </header>
 
-    <div class="main-layout">
-      <aside class="sidebar">
-        <section class="panel">
-          <h2>OmniRoute</h2>
-          <div id="omniroute-combos" class="combos"></div>
-          <div class="button-group">
-            <button id="btn-omni-start" class="btn btn-primary">Arrancar OmniRoute</button>
-            <button id="btn-omni-stop" class="btn btn-danger">Parar OmniRoute</button>
+    <!-- Main Area: Antigravity-style Centered Chat + Collapsible Swarm Drawer -->
+    <div class="workspace">
+      <main class="chat-stage" id="chat-stage">
+        <!-- Empty Welcome State -->
+        <section class="chat-hero" id="chat-hero">
+          <div class="hero-icon">◈</div>
+          <h1>O que vamos construir hoje?</h1>
+          <p class="hero-sub">
+            Seleciona um projeto abaixo (ou cria um novo) e conversa diretamente com o teu Swarm local via OmniRoute.
+          </p>
+          <div class="quick-chips">
+            <button class="chip" data-quick="/architect ">🏗️ Gerar .swarm/ (Arquiteto)</button>
+            <button class="chip" data-quick="/dry-run">🔍 Ver DAG (--dry-run)</button>
+            <button class="chip" data-quick="/wave">🐝 Correr 1 Vaga (--wave)</button>
+            <button class="chip" data-quick="/all">🚀 Correr Tudo (--all)</button>
+            <button class="chip" data-quick="/test">✅ Correr Testes</button>
           </div>
         </section>
 
-        <section class="panel">
-          <h2>Projetos</h2>
-          <ul id="project-list" class="project-list"></ul>
-          <div class="button-group">
-            <button id="btn-register-project" class="btn btn-secondary">Registar Projeto</button>
-            <button id="btn-create-project" class="btn btn-primary">Criar Novo Projeto</button>
-          </div>
-        </section>
+        <!-- Chat Messages Feed -->
+        <section class="chat-messages" id="chat-messages" aria-live="polite"></section>
 
-        <section class="panel">
-          <h2>Gerador de Contexto (Arquiteto)</h2>
-          <form id="architect-form">
-            <div class="form-group">
-              <label for="arch-goal">Objetivo *</label>
-              <textarea id="arch-goal" required placeholder="Descreva o objetivo do projeto..."></textarea>
+        <!-- Antigravity-style Composer Box -->
+        <div class="composer-wrap">
+          <!-- Floating Project Dropdown Popover -->
+          <div class="project-popover hidden" id="project-popover" role="dialog" aria-label="Selecionar Projeto">
+            <div class="popover-search">
+              <span class="search-icon">⌕</span>
+              <input id="project-search-input" type="text" placeholder="Search Projects..." autocomplete="off">
             </div>
-            <div class="form-group">
-              <label for="arch-stack">Stack Tecnológica</label>
-              <input type="text" id="arch-stack" placeholder="Ex: Node.js, TypeScript, React">
-            </div>
-            <div class="form-group">
-              <label for="arch-constraints">Restrições</label>
-              <textarea id="arch-constraints" placeholder="Restrições arquiteturais, NFRs..."></textarea>
-            </div>
-            <div class="form-group">
-              <label for="arch-test-cmd">Comando de Testes</label>
-              <input type="text" id="arch-test-cmd" value="npm test">
-            </div>
-            <button type="submit" id="btn-generate-context" class="btn btn-primary">Gerar Contexto</button>
-          </form>
-        </section>
-      </aside>
-
-      <main class="main-content">
-        <section class="panel" id="tasks-panel">
-          <h2>Tarefas e Execução</h2>
-          <div id="tasks-container" class="tasks-container"></div>
-          <div class="button-group">
-            <button id="btn-dry-run" class="btn btn-secondary">Dry Run</button>
-            <button id="btn-run-wave" class="btn btn-primary">Executar Vaga</button>
-            <button id="btn-run-all" class="btn btn-primary">Executar Tudo</button>
-            <button id="btn-run-tests" class="btn btn-secondary">Executar Testes</button>
-            <button id="btn-open-terminal" class="btn btn-secondary">Abrir Terminal</button>
+            <div id="project-list" class="popover-list"></div>
+            <div class="popover-divider"></div>
+            <button id="btn-create-project" class="popover-action">
+              <span>📁+</span> New Project (Scaffold Swarm)
+            </button>
+            <button id="btn-register-project" class="popover-action">
+              <span>📂</span> Abrir Pasta Existente...
+            </button>
           </div>
-        </section>
 
-        <section class="panel" id="blackboard-panel">
-          <h2>Blackboard (Edição)</h2>
-          <div class="editor-tabs">
-            <button type="button" class="tab-btn active" data-tab="editor-spec">SPEC.md</button>
-            <button type="button" class="tab-btn" data-tab="editor-contracts">CONTRACTS.md</button>
-            <button type="button" class="tab-btn" data-tab="editor-tasks">TASKS.json</button>
+          <div class="composer-card">
+            <!-- Top Pills Row (just like Antigravity) -->
+            <div class="composer-top">
+              <span class="context-pill static">💻 Localhost</span>
+              <button id="btn-project-picker" class="context-pill picker" type="button">
+                <span>📁</span>
+                <span id="active-project-name">Selecionar Projeto</span>
+                <span class="caret">▾</span>
+              </button>
+              <span id="active-project-branch" class="context-pill branch hidden">⎇ main</span>
+              <span id="chat-session-pill" class="context-pill session hidden" title="Sessão ativa (mantém contexto entre mensagens)">● Sessão ativa</span>
+            </div>
+
+            <!-- Input Area -->
+            <textarea
+              id="chat-input"
+              class="composer-input"
+              rows="2"
+              placeholder="Pergunta qualquer coisa, ou usa /architect, /wave, /all, /dry-run, /test, /clear..."
+            ></textarea>
+
+            <!-- Bottom Controls Row -->
+            <div class="composer-bottom">
+              <div class="composer-selectors">
+                <select id="chat-mode-select" class="mini-select" title="Modo de envio">
+                  <option value="chat">⚡ Chat (Fast Lane)</option>
+                  <option value="architect">🏗️ Arquiteto (Gerar .swarm/)</option>
+                </select>
+                <select id="chat-model-select" class="mini-select" title="Combo OmniRoute">
+                  <option value="sonnet">✦ swarm-exec (Executores)</option>
+                  <option value="haiku">⚡ swarm-critic (Rápido)</option>
+                </select>
+              </div>
+              <button id="btn-send-chat" class="send-btn" title="Enviar (Enter)">
+                <span id="send-btn-icon">↑</span>
+              </button>
+            </div>
           </div>
-          <textarea id="editor-spec" class="editor-content active"></textarea>
-          <textarea id="editor-contracts" class="editor-content"></textarea>
-          <textarea id="editor-tasks" class="editor-content"></textarea>
-          <div class="button-group">
-            <button id="btn-save-blackboard" class="btn btn-primary">Guardar Blackboard</button>
-            <button id="btn-commit-blackboard" class="btn btn-secondary">Commit Blackboard</button>
-          </div>
-        </section>
-
-        <section class="panel" id="handoffs-panel">
-          <h2>Handoffs</h2>
-          <div id="handoffs-container" class="handoffs-container"></div>
-        </section>
-
-        <section class="panel" id="logs-panel">
-          <h2>Logs em Tempo Real</h2>
-          <div id="live-logs" class="live-logs"></div>
-        </section>
+        </div>
       </main>
+
+      <!-- Collapsible Technical Swarm Drawer (DAG, Blackboard Editors, Handoffs, Live Logs) -->
+      <aside class="swarm-drawer hidden" id="swarm-drawer">
+        <div class="drawer-header">
+          <div class="drawer-tabs">
+            <button class="tab-btn active" data-tab="tasks">Tarefas (DAG)</button>
+            <button class="tab-btn" data-tab="blackboard">Blackboard</button>
+            <button class="tab-btn" data-tab="handoffs">Handoffs</button>
+            <button class="tab-btn" data-tab="logs">Logs</button>
+          </div>
+          <button id="btn-close-drawer" class="btn-icon" title="Fechar painel">✕</button>
+        </div>
+
+        <div class="drawer-body">
+          <!-- Tab 1: DAG Tasks & Actions -->
+          <section class="tab-panel active" data-panel="tasks">
+            <div class="action-row">
+              <button id="btn-dry-run" class="btn btn-sm btn-ghost">Dry-Run</button>
+              <button id="btn-run-wave" class="btn btn-sm btn-primary">1 Vaga</button>
+              <button id="btn-run-all" class="btn btn-sm btn-primary">Correr Tudo</button>
+              <button id="btn-run-tests" class="btn btn-sm btn-ghost">Testes</button>
+              <button id="btn-open-terminal" class="btn btn-sm btn-ghost">Terminal</button>
+            </div>
+            <div id="tasks-container" class="tasks-list"></div>
+          </section>
+
+          <!-- Tab 2: Architect Form + Blackboard Editors -->
+          <section class="tab-panel" data-panel="blackboard">
+            <form id="architect-form" class="arch-form">
+              <h4>Gerador de Contexto (Arquiteto)</h4>
+              <label>Objetivo
+                <textarea id="arch-goal" rows="2" placeholder="Descreve o que queres construir..."></textarea>
+              </label>
+              <div class="form-grid">
+                <label>Stack
+                  <input id="arch-stack" type="text" placeholder="Node.js ESM, zero deps...">
+                </label>
+                <label>Comando de Testes
+                  <input id="arch-test-cmd" type="text" value="npm test">
+                </label>
+              </div>
+              <label>Restrições
+                <input id="arch-constraints" type="text" placeholder="Localhost apenas, sem segredos...">
+              </label>
+              <button id="btn-generate-context" type="submit" class="btn btn-sm btn-primary">Gerar Contexto (.swarm/)</button>
+            </form>
+
+            <div class="bb-editors">
+              <div class="bb-actions">
+                <button id="btn-save-blackboard" class="btn btn-sm btn-ghost">Guardar Ficheiros</button>
+                <button id="btn-commit-blackboard" class="btn btn-sm btn-primary">Commit Contexto</button>
+              </div>
+              <label>.swarm/SPEC.md
+                <textarea id="editor-spec" rows="5"></textarea>
+              </label>
+              <label>.swarm/CONTRACTS.md
+                <textarea id="editor-contracts" rows="6"></textarea>
+              </label>
+              <label>.swarm/TASKS.json
+                <textarea id="editor-tasks" rows="6"></textarea>
+              </label>
+            </div>
+          </section>
+
+          <!-- Tab 3: Handoffs -->
+          <section class="tab-panel" data-panel="handoffs">
+            <div id="handoffs-container" class="handoffs-list"></div>
+          </section>
+
+          <!-- Tab 4: Live Logs -->
+          <section class="tab-panel" data-panel="logs">
+            <pre id="live-logs" class="live-logs">A aguardar execução...</pre>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal: Create / Register Project -->
+  <div id="project-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Novo Projeto</h3>
+        <button id="btn-close-modal" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <label id="modal-label">Caminho completo da pasta do projeto
+          <input id="modal-path-input" type="text" placeholder="C:\Users\OnWings\Desktop\28842\Projetos\MeuProjeto">
+        </label>
+        <p id="modal-hint" class="modal-hint"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-cancel-modal" class="btn btn-sm btn-ghost">Cancelar</button>
+        <button id="btn-confirm-modal" class="btn btn-sm btn-primary">Confirmar</button>
+      </div>
     </div>
   </div>
 

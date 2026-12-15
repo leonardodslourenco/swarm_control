@@ -49,6 +49,42 @@ function writeJsonFile(filePath, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
+function getGitBranch(dir) {
+  try {
+    const res = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 2000,
+    });
+    if (res.status === 0 && res.stdout) return res.stdout.trim();
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+export function discoverSiblingProjects(baseDir) {
+  const results = [];
+  try {
+    const resolved = path.resolve(baseDir);
+    if (!fs.existsSync(resolved)) return results;
+    for (const entry of fs.readdirSync(resolved, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const fullPath = path.join(resolved, entry.name);
+      results.push({
+        name: entry.name,
+        path: fullPath,
+        hasSwarm: fs.existsSync(path.join(fullPath, ".swarm")),
+        gitBranch: getGitBranch(fullPath),
+      });
+    }
+  } catch {
+    // ignore
+  }
+  return results;
+}
+
 export function listRegisteredProjects(options = {}) {
   const { registryPath = DEFAULT_REGISTRY_PATH, defaultProjectPath } = options;
   const projects = readJsonFile(registryPath, []);
@@ -86,6 +122,7 @@ export function listRegisteredProjects(options = {}) {
       exists,
       hasSwarm,
       hasBlackboard,
+      gitBranch: exists ? getGitBranch(resolved) : "",
       taskSummary,
     };
   });

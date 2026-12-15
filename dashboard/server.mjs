@@ -169,6 +169,30 @@ export function createDashboardServer(deps = {}) {
       return;
     }
 
+    if (pathname === "/api/projects/discover" && method === "GET") {
+      const baseDir = parsedUrl.query.baseDir || path.dirname(process.cwd());
+      const projects = projectManager.discoverSiblingProjects
+        ? projectManager.discoverSiblingProjects(baseDir)
+        : [];
+      sendJson(res, 200, { baseDir, projects });
+      return;
+    }
+
+    if (pathname === "/api/chat" && method === "POST") {
+      if (!jsonBody.path || !jsonBody.message) {
+        sendJson(res, 400, { error: "Missing path or message" });
+        return;
+      }
+      const result = swarmActions.sendChatMessage({
+        projectPath: jsonBody.path,
+        message: jsonBody.message,
+        sessionId: jsonBody.sessionId || "",
+        model: jsonBody.model || "sonnet",
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+
     // Action routes
     if (pathname === "/api/actions/swarm" && method === "POST") {
       if (!jsonBody.path || !jsonBody.mode) {
@@ -265,13 +289,18 @@ export function createDashboardServer(deps = {}) {
     });
 
     // Send initial job state
-    sendSseEvent(res, "status", { status: job.status, exitCode: job.exitCode });
+    sendSseEvent(res, "status", { status: job.status, exitCode: job.exitCode, result: job.result, sessionId: job.sessionId });
     for (const log of job.logs) {
       sendSseEvent(res, "log", log);
     }
 
     const unsubscribe = swarmActions.subscribe(jobId, ({ event, data }) => {
-      sendSseEvent(res, event, data);
+      if (event === "status") {
+        const latest = swarmActions.getJob(jobId);
+        sendSseEvent(res, event, { ...data, result: latest?.result, sessionId: latest?.sessionId });
+      } else {
+        sendSseEvent(res, event, data);
+      }
     });
 
     req.on("close", () => {

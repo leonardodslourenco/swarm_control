@@ -348,10 +348,144 @@ export function createActionRunner(options = {}) {
     };
   }
 
+  function sendChatMessage({ projectPath, message, sessionId = "", model = "sonnet" }) {
+    if (typeof message !== "string" || message.trim() === "") {
+      throw new TypeError("message must be a non-empty string");
+    }
+
+    const resolvedTokenPath = tokenPath || join(homedir(), ".config", "omniroute", "token");
+    const token = readToken(resolvedTokenPath);
+    const { jobId: id } = createJob("chat", projectPath, {
+      message: message.trim(),
+      model,
+      sessionId: sessionId || null,
+    });
+
+    const env = {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:20128",
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_AUTH_TOKEN: token,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "swarm-exec",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "swarm-exec",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "swarm-critic",
+    };
+
+    const safeModel = model === "haiku" ? "haiku" : "sonnet";
+    const cliArgs = [
+      "--model",
+      safeModel,
+      "--permission-mode",
+      "bypassPermissions",
+      "--max-turns",
+      "15",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "-p",
+    ];
+    if (sessionId && typeof sessionId === "string" && sessionId.trim()) {
+      cliArgs.splice(0, 0, "--resume", sessionId.trim());
+    }
+
+    const child = spawnFn
+      ? spawnFn("claude", cliArgs, {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+      : spawn("claude", cliArgs, {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          shell: process.platform === "win32",
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        });
+
+    child.stdin?.write(message.trim());
+    child.stdin?.end();
+
+    let buffer = "";
+    let finalText = "";
+    let capturedSessionId = sessionId || null;
+
+    function processNdjsonLine(line) {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let ev;
+      try {
+        ev = JSON.parse(trimmed);
+      } catch {
+        appendLog(id, trimmed);
+        return;
+      }
+
+      if (ev.session_id && !capturedSessionId) {
+        capturedSessionId = ev.session_id;
+        jobs.get(id).sessionId = capturedSessionId;
+        emit(id, "session", { sessionId: capturedSessionId });
+      }
+
+      if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+        for (const block of ev.message.content) {
+          if (block.type === "text" && block.text) {
+            finalText = block.text;
+            emit(id, "assistant", { text: block.text });
+          } else if (block.type === "tool_use" && block.name) {
+            emit(id, "tool", { name: block.name, input: block.input || {} });
+            appendLog(id, `[tool] ${block.name}`);
+          }
+        }
+      } else if (ev.type === "result") {
+        if (ev.session_id) {
+          capturedSessionId = ev.session_id;
+          jobs.get(id).sessionId = capturedSessionId;
+        }
+        if (typeof ev.result === "string" && ev.result.trim()) {
+          finalText = ev.result;
+        }
+      }
+    }
+
+    child.stdout?.on("data", (chunk) => {
+      buffer += chunk.toString();
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const l of lines) processNdjsonLine(l);
+    });
+
+    child.stderr?.on("data", (chunk) => {
+      const str = chunk.toString();
+      for (const line of str.split(/\r?\n/)) {
+        if (line && !line.includes("unrecognized_model") && !line.includes("doesn't recognize the model")) {
+          appendLog(id, `[stderr] ${line}`);
+        }
+      }
+    });
+
+    child.on("close", (code) => {
+      if (buffer.trim()) processNdjsonLine(buffer);
+      const job = jobs.get(id);
+      job.result = {
+        ok: code === 0,
+        text: finalText || job.logs.join("\n"),
+        sessionId: capturedSessionId,
+      };
+      setStatus(id, code === 0 ? "done" : "failed", code ?? 0);
+    });
+
+    child.on("error", (err) => {
+      appendLog(id, `[spawn error] ${err.message}`);
+      setStatus(id, "failed", 1);
+    });
+
+    return { jobId: id, job: jobs.get(id) };
+  }
+
   return {
     runSwarm,
     runTests,
     generateContext,
+    sendChatMessage,
     openTerminal,
     getJob,
     listJobs,
