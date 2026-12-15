@@ -196,11 +196,11 @@ function buildCriticPrompt(task, diffText, handoffText) {
   const contractsText = fs.existsSync(CONTRACTS_PATH) ? fs.readFileSync(CONTRACTS_PATH, "utf8").trim() : "";
 
   return [
-    `Audita a tarefa ${task.id} (${task.title}) em modo ESTRITAMENTE SÓ LEITURA (1 único turno, sem usar ferramentas).`,
+    `És um Revisor de Código independente (Portão 2). Todos os ficheiros necessários (SPEC, CONTRACTS, handoff e git diff) JÁ ESTÃO INCLUÍDOS ABAIXO.`,
+    `NÃO tentes correr comandos nem usar ferramentas. Analisa diretamente o diff abaixo.`,
     ``,
-    `## allowed_files`,
-    task.allowed_files.join(", "),
-    `(único ficheiro extra permitido: .swarm/handoffs/${task.id}.md)`,
+    `## Tarefa: ${task.id} — ${task.title}`,
+    `## allowed_files: ${task.allowed_files.join(", ")} (+ .swarm/handoffs/${task.id}.md)`,
     ``,
     `## .swarm/SPEC.md`,
     specText.slice(0, 6_000),
@@ -216,7 +216,7 @@ function buildCriticPrompt(task, diffText, handoffText) {
     diffText.slice(0, 24_000),
     "```",
     ``,
-    `Responde diretamente sem chamar ferramentas. Devolve APENAS 'VEREDICTO: APROVADO' ou 'VEREDICTO: REJEITADO' seguido da lista numerada de violações (se houver).`,
+    `A tua resposta TEM DE COMEÇAR NA PRIMEIRA LINHA por exatamente 'VEREDICTO: APROVADO' ou 'VEREDICTO: REJEITADO' (seguido de lista numerada de violações objetivas apenas se rejeitado).`,
   ].join("\n");
 }
 
@@ -246,9 +246,11 @@ async function runSingleTask(task, baseBranch, token) {
   const branch = `swarm/${task.id.toLowerCase()}`;
   const wtPath = path.join(WORKTREES_DIR, task.id);
 
-  // Clean stale worktree/branch if re-running a failed attempt
+  // Clean stale worktree/branch thoroughly (Windows safe)
+  runGit(["worktree", "remove", "--force", wtPath]);
+  runGit(["worktree", "prune"]);
   if (fs.existsSync(wtPath)) {
-    runGit(["worktree", "remove", "--force", wtPath]);
+    fs.rmSync(wtPath, { recursive: true, force: true });
   }
   runGit(["branch", "-D", branch]);
 
@@ -343,12 +345,10 @@ async function runSingleTask(task, baseBranch, token) {
   const criticEnv = buildIsolatedEnv(token);
   const criticRes = await runClaudeHeadless({
     cliArgs: [
-      "--agent",
-      "critic",
       "--model",
       "haiku",
       "--max-turns",
-      "2",
+      "1",
       "--tools",
       "",
       "-p",
