@@ -243,24 +243,13 @@ function runClaudeHeadless({ cliArgs, prompt, cwd, env }) {
 }
 
 async function runSingleTask(task, baseBranch, token) {
-  const branch = `swarm/${task.id.toLowerCase()}`;
-  let wtPath = path.join(WORKTREES_DIR, task.id);
+  const runStamp = Date.now().toString(36);
+  const branch = `swarm/${task.id.toLowerCase()}-${runStamp}`;
+  const wtPath = path.join(WORKTREES_DIR, `${task.id}-${runStamp}`);
 
-  // Clean stale worktree/branch thoroughly (Windows EPERM-safe)
-  runGit(["worktree", "remove", "--force", wtPath]);
   runGit(["worktree", "prune"]);
-  if (fs.existsSync(wtPath)) {
-    try {
-      fs.rmSync(wtPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-    } catch {
-      // Windows file lock fallback: use a fresh unique worktree directory
-      wtPath = path.join(WORKTREES_DIR, `${task.id}-${Date.now()}`);
-    }
-  }
-  runGit(["branch", "-D", branch]);
-
   fs.mkdirSync(WORKTREES_DIR, { recursive: true });
-  const wtRes = runGit(["worktree", "add", "-b", branch, wtPath, baseBranch]);
+  const wtRes = runGit(["worktree", "add", "-B", branch, wtPath, baseBranch]);
   if (!wtRes.ok) {
     return { task, approved: false, reason: `Falha ao criar worktree: ${wtRes.stderr}` };
   }
