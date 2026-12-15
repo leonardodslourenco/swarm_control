@@ -1,0 +1,495 @@
+#!/usr/bin/env node
+/**
+ * Deterministic Swarm Runner (0-token plumbing + lossless context propagation)
+ *
+ * Replaces mechanical LLM orchestration loops (DAG selection, worktree creation,
+ * blast-radius checks, Portão 1 execution, sequential merges, cleanup, circuit breaker)
+ * with fast deterministic Node.js logic while delegating actual coding (`executor`)
+ * and independent cross-review (`critic`) to isolated `claude` sub-agents via OmniRoute.
+ *
+ * Usage:
+ *   node scripts/swarm-run.mjs --dry-run   # Inspect DAG, waves, and injected context (0 API calls)
+ *   node scripts/swarm-run.mjs --wave      # Execute the next ready wave (up to 3 disjoint tasks)
+ *   node scripts/swarm-run.mjs --all       # Execute waves until all tasks are done or blocked
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+
+const ROOT = process.cwd();
+const SWARM_DIR = path.join(ROOT, ".swarm");
+const TASKS_PATH = path.join(SWARM_DIR, "TASKS.json");
+const SPEC_PATH = path.join(SWARM_DIR, "SPEC.md");
+const CONTRACTS_PATH = path.join(SWARM_DIR, "CONTRACTS.md");
+const HANDOFFS_DIR = path.join(SWARM_DIR, "handoffs");
+const WORKTREES_DIR = path.join(ROOT, ".claude", "worktrees");
+
+const MAX_PARALLEL = 3;
+const MAX_ATTEMPTS = 3;
+const OMNIROUTE_URL = "http://127.0.0.1:20128";
+
+const args = new Set(process.argv.slice(2));
+const DRY_RUN = args.has("--dry-run") || (!args.has("--wave") && !args.has("--all"));
+const RUN_ALL = args.has("--all");
+
+function runGit(gitArgs, cwd = ROOT) {
+  const res = spawnSync("git", gitArgs, { cwd, encoding: "utf8" });
+  return {
+    ok: res.status === 0,
+    status: res.status,
+    stdout: (res.stdout || "").trim(),
+    stderr: (res.stderr || "").trim(),
+  };
+}
+
+function runShell(cmd, cwd = ROOT) {
+  const res = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", timeout: 120_000 });
+  return {
+    ok: res.status === 0,
+    status: res.status,
+    output: `${res.stdout || ""}\n${res.stderr || ""}`.trim(),
+  };
+}
+
+function loadTasksFile() {
+  if (!fs.existsSync(TASKS_PATH)) {
+    throw new Error(`Ficheiro não encontrado: ${TASKS_PATH}`);
+  }
+  return JSON.parse(fs.readFileSync(TASKS_PATH, "utf8"));
+}
+
+function saveTasksFile(data) {
+  fs.writeFileSync(TASKS_PATH, JSON.stringify(data, null, 2) + "\n", "utf8");
+}
+
+function validateDag(tasks) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const errors = [];
+
+  for (const t of tasks) {
+    for (const dep of t.depends_on || []) {
+      if (!byId.has(dep)) {
+        errors.push(`Tarefa ${t.id} depende de '${dep}' que não existe em TASKS.json.`);
+      }
+    }
+    if (!Array.isArray(t.allowed_files) || t.allowed_files.length === 0) {
+      errors.push(`Tarefa ${t.id} não tem allowed_files definidos.`);
+    }
+    if (!t.verify_cmd || typeof t.verify_cmd !== "string") {
+      errors.push(`Tarefa ${t.id} não tem verify_cmd definido.`);
+    }
+  }
+
+  // Cycle detection (DFS 3-color)
+  const state = new Map(); // 0=unvisited, 1=visiting, 2=done
+  function dfs(id, trail) {
+    state.set(id, 1);
+    const task = byId.get(id);
+    for (const dep of task?.depends_on || []) {
+      if (!byId.has(dep)) continue;
+      const st = state.get(dep) || 0;
+      if (st === 1) {
+        errors.push(`Ciclo detetado no DAG: ${[...trail, dep].join(" -> ")}`);
+      } else if (st === 0) {
+        dfs(dep, [...trail, dep]);
+      }
+    }
+    state.set(id, 2);
+  }
+  for (const t of tasks) {
+    if ((state.get(t.id) || 0) === 0) dfs(t.id, [t.id]);
+  }
+
+  return errors;
+}
+
+function selectNextWave(tasks) {
+  const doneIds = new Set(tasks.filter((t) => t.status === "done").map((t) => t.id));
+  const ready = tasks.filter(
+    (t) =>
+      t.status === "pending" &&
+      (t.attempts || 0) < MAX_ATTEMPTS &&
+      (t.depends_on || []).every((dep) => doneIds.has(dep))
+  );
+
+  const wave = [];
+  const claimedFiles = new Set();
+  for (const task of ready) {
+    if (wave.length >= MAX_PARALLEL) break;
+    const files = (task.allowed_files || []).map((f) => f.replace(/\\/g, "/"));
+    const overlaps = files.some((f) => claimedFiles.has(f));
+    if (!overlaps) {
+      wave.push(task);
+      files.forEach((f) => claimedFiles.add(f));
+    }
+  }
+  return wave;
+}
+
+function readOmniRouteToken() {
+  const tokenPath = path.join(os.homedir(), ".config", "omniroute", "token");
+  if (!fs.existsSync(tokenPath)) {
+    throw new Error(`Token OmniRoute não encontrado em ${tokenPath}`);
+  }
+  const token = fs.readFileSync(tokenPath, "utf8").trim();
+  if (!token) throw new Error(`Token OmniRoute vazio em ${tokenPath}`);
+  return token;
+}
+
+function buildIsolatedEnv(token, extraEnv = {}) {
+  return {
+    ...process.env,
+    ANTHROPIC_BASE_URL: OMNIROUTE_URL,
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: token,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "swarm-exec",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "swarm-exec",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "swarm-critic",
+    ...extraEnv,
+  };
+}
+
+function buildExecutorPrompt(task, worktreePath, retryFeedback = "") {
+  const depHandoffs = (task.depends_on || [])
+    .map((depId) => {
+      const p = path.join(HANDOFFS_DIR, `${depId}.md`);
+      if (fs.existsSync(p)) {
+        return `### Handoff da dependência ${depId} (.swarm/handoffs/${depId}.md)\n${fs.readFileSync(p, "utf8").trim()}`;
+      }
+      return `### Dependência ${depId}: (sem ficheiro de handoff)`;
+    })
+    .join("\n\n");
+
+  const lines = [
+    `Executa a tarefa ${task.id}: ${task.title}`,
+    ``,
+    `## Descrição`,
+    task.description || task.title,
+    ``,
+    `## Regras Estritas`,
+    `- Worktree atual: ${worktreePath}`,
+    `- Ficheiros permitidos (allowed_files): ${task.allowed_files.join(", ")}`,
+    `- Único ficheiro extra permitido: .swarm/handoffs/${task.id}.md`,
+    `- Portão 1 (verify_cmd obrigatório): ${task.verify_cmd}`,
+    `- Lê .swarm/SPEC.md e .swarm/CONTRACTS.md antes de editar código.`,
+    `- Escreve um resumo conciso em .swarm/handoffs/${task.id}.md com as alterações e o resultado exato de verify_cmd.`,
+    `- Faz git add e git commit -m "feat(${task.id}): ${task.title}" no fim.`,
+  ];
+
+  if (depHandoffs) {
+    lines.push(``, `## Contexto Herdado das Dependências`, depHandoffs);
+  }
+  if (retryFeedback) {
+    lines.push(
+      ``,
+      `## Feedback da Tentativa Anterior (CORRIGE OBRIGATORIAMENTE)`,
+      retryFeedback
+    );
+  }
+
+  return lines.join("\n");
+}
+
+function buildCriticPrompt(task, diffText, handoffText) {
+  return [
+    `Audita a tarefa ${task.id} (${task.title}) em modo ESTRITAMENTE SÓ LEITURA.`,
+    ``,
+    `## allowed_files`,
+    task.allowed_files.join(", "),
+    `(único ficheiro extra permitido: .swarm/handoffs/${task.id}.md)`,
+    ``,
+    `## Lê .swarm/SPEC.md e .swarm/CONTRACTS.md para validar conformidade.`,
+    ``,
+    `## Handoff submetido`,
+    handoffText || "(ausente)",
+    ``,
+    `## Git Diff da branch`,
+    "```diff",
+    diffText.slice(0, 24_000),
+    "```",
+    ``,
+    `Devolve APENAS 'VEREDICTO: APROVADO' ou 'VEREDICTO: REJEITADO' seguido da lista numerada de violações.`,
+  ].join("\n");
+}
+
+function runClaudeHeadless({ cliArgs, prompt, cwd, env }) {
+  return new Promise((resolve) => {
+    const child = spawn("claude", cliArgs, {
+      cwd,
+      env,
+      shell: process.platform === "win32",
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d.toString()));
+    child.stderr.on("data", (d) => (stderr += d.toString()));
+    child.on("close", (code) => {
+      resolve({ ok: code === 0, code, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+
+    child.stdin.write(prompt);
+    child.stdin.end();
+  });
+}
+
+async function runSingleTask(task, baseBranch, token) {
+  const branch = `swarm/${task.id.toLowerCase()}`;
+  const wtPath = path.join(WORKTREES_DIR, task.id);
+
+  // Clean stale worktree/branch if re-running a failed attempt
+  if (fs.existsSync(wtPath)) {
+    runGit(["worktree", "remove", "--force", wtPath]);
+  }
+  runGit(["branch", "-D", branch]);
+
+  fs.mkdirSync(WORKTREES_DIR, { recursive: true });
+  const wtRes = runGit(["worktree", "add", "-b", branch, wtPath, baseBranch]);
+  if (!wtRes.ok) {
+    return { task, approved: false, reason: `Falha ao criar worktree: ${wtRes.stderr}` };
+  }
+
+  console.log(`[${task.id}] Worktree criada (${branch}) — a lançar executor (swarm-exec)...`);
+  const execEnv = buildIsolatedEnv(token, {
+    SWARM_ALLOWED_FILES: task.allowed_files.join(","),
+    SWARM_TASK_ID: task.id,
+  });
+
+  const execPrompt = buildExecutorPrompt(task, wtPath, task.last_feedback || "");
+  const execRes = await runClaudeHeadless({
+    cliArgs: [
+      "--agent",
+      "executor",
+      "--model",
+      "sonnet",
+      "--permission-mode",
+      "bypassPermissions",
+      "-p",
+    ],
+    prompt: execPrompt,
+    cwd: wtPath,
+    env: execEnv,
+  });
+
+  if (!execRes.ok) {
+    return {
+      task,
+      branch,
+      wtPath,
+      approved: false,
+      reason: `Executor falhou (exit ${execRes.code}): ${(execRes.stderr || execRes.stdout).slice(0, 400)}`,
+    };
+  }
+
+  // Ensure all changes in worktree are committed
+  const st = runGit(["status", "--porcelain"], wtPath);
+  if (st.stdout) {
+    runGit(["add", "-A"], wtPath);
+    runGit(["commit", "-m", `feat(${task.id}): ${task.title}`], wtPath);
+  }
+
+  // Deterministic Blast Radius verification (0 tokens)
+  const diffFilesRes = runGit(["diff", "--name-only", `${baseBranch}...HEAD`], wtPath);
+  const changedFiles = diffFilesRes.stdout
+    .split(/\r?\n/)
+    .map((f) => f.trim().replace(/\\/g, "/"))
+    .filter(Boolean);
+
+  const allowedSet = new Set([
+    ...task.allowed_files.map((f) => f.replace(/\\/g, "/")),
+    `.swarm/handoffs/${task.id}.md`,
+  ]);
+  const violations = changedFiles.filter((f) => !allowedSet.has(f));
+  if (violations.length > 0) {
+    return {
+      task,
+      branch,
+      wtPath,
+      approved: false,
+      reason: `Violação de Blast Radius (ficheiros fora de allowed_files): ${violations.join(", ")}`,
+    };
+  }
+
+  // Deterministic Portão 1 verification (0 tokens)
+  console.log(`[${task.id}] Portão 1 determinístico: ${task.verify_cmd}`);
+  const gate1 = runShell(task.verify_cmd, wtPath);
+  if (!gate1.ok) {
+    return {
+      task,
+      branch,
+      wtPath,
+      approved: false,
+      reason: `Portão 1 falhou (${task.verify_cmd}):\n${gate1.output.slice(0, 600)}`,
+    };
+  }
+
+  // Portão 2 — Independent Cross-Review (swarm-critic)
+  console.log(`[${task.id}] Portão 1 PASS! A lançar critic (swarm-critic)...`);
+  const diffText = runGit(["diff", `${baseBranch}...HEAD`], wtPath).stdout;
+  const handoffPath = path.join(wtPath, ".swarm", "handoffs", `${task.id}.md`);
+  const handoffText = fs.existsSync(handoffPath) ? fs.readFileSync(handoffPath, "utf8") : "";
+
+  const criticEnv = buildIsolatedEnv(token);
+  const criticRes = await runClaudeHeadless({
+    cliArgs: [
+      "--agent",
+      "critic",
+      "--model",
+      "haiku",
+      "--disallowedTools",
+      "Write,Edit",
+      "-p",
+    ],
+    prompt: buildCriticPrompt(task, diffText, handoffText),
+    cwd: wtPath,
+    env: criticEnv,
+  });
+
+  const verdictText = criticRes.stdout || "";
+  const approved =
+    /VEREDICTO:\s*APROVADO/i.test(verdictText) && !/VEREDICTO:\s*REJEITADO/i.test(verdictText);
+
+  if (!approved) {
+    return {
+      task,
+      branch,
+      wtPath,
+      approved: false,
+      reason: `Crítico rejeitou:\n${verdictText.slice(0, 800)}`,
+    };
+  }
+
+  console.log(`[${task.id}] Portão 2 APROVADO pelo critic!`);
+  return { task, branch, wtPath, approved: true };
+}
+
+async function main() {
+  for (const required of [SPEC_PATH, CONTRACTS_PATH, TASKS_PATH]) {
+    if (!fs.existsSync(required)) {
+      console.error(`Pré-requisito em falta: ${required}`);
+      process.exit(1);
+    }
+  }
+
+  const data = loadTasksFile();
+  const dagErrors = validateDag(data.tasks || []);
+  if (dagErrors.length > 0) {
+    console.error("Erros no DAG (.swarm/TASKS.json):");
+    dagErrors.forEach((e) => console.error(`  - ${e}`));
+    process.exit(1);
+  }
+
+  if (DRY_RUN) {
+    console.log("=== SWARM DRY-RUN (0 chamadas LLM) ===");
+    console.log("DAG válido! Estado das tarefas:");
+    for (const t of data.tasks) {
+      const deps = (t.depends_on || []).length ? t.depends_on.join(", ") : "nenhuma";
+      console.log(
+        `  - ${t.id} [${t.status}] (attempts=${t.attempts || 0}) | deps=[${deps}] | files=[${t.allowed_files.join(", ")}]`
+      );
+    }
+    const nextWave = selectNextWave(data.tasks);
+    if (nextWave.length === 0) {
+      console.log("\nPróxima vaga: nenhuma tarefa pending pronta (todas done ou blocked).");
+    } else {
+      console.log(`\nPróxima vaga paralela (${nextWave.length} tarefa(s) disjuntas):`);
+      for (const t of nextWave) {
+        const depHandoffs = (t.depends_on || []).map((d) => `.swarm/handoffs/${d}.md`);
+        console.log(
+          `  * ${t.id}: ${t.title}\n    Contexto injetado: SPEC.md, CONTRACTS.md${depHandoffs.length ? ", " + depHandoffs.join(", ") : ""}\n    verify_cmd: ${t.verify_cmd}`
+        );
+      }
+    }
+    process.exit(0);
+  }
+
+  // Real execution requires clean git status
+  const gitClean = runGit(["status", "--porcelain"]);
+  if (gitClean.stdout) {
+    console.error("git status não está limpo. Faz commit antes de correr o swarm.");
+    process.exit(1);
+  }
+
+  const baseBranch = runGit(["rev-parse", "--abbrev-ref", "HEAD"]).stdout || "main";
+  const token = readOmniRouteToken();
+
+  let waveNum = 0;
+  do {
+    const current = loadTasksFile();
+    const wave = selectNextWave(current.tasks);
+    if (wave.length === 0) {
+      console.log("Sem mais tarefas prontas no DAG.");
+      break;
+    }
+
+    waveNum++;
+    console.log(`\n=== VAGA ${waveNum}: ${wave.map((t) => t.id).join(", ")} ===`);
+    const results = await Promise.all(wave.map((t) => runSingleTask(t, baseBranch, token)));
+
+    const integratedIds = [];
+    for (const r of results) {
+      const target = current.tasks.find((t) => t.id === r.task.id);
+      if (!r.approved) {
+        target.attempts = (target.attempts || 0) + 1;
+        target.last_feedback = r.reason;
+        console.warn(`[${target.id}] FALHOU (tentativa ${target.attempts}/${MAX_ATTEMPTS}): ${r.reason}`);
+        if (target.attempts >= MAX_ATTEMPTS) {
+          target.status = "blocked";
+          target.blocked_reason = r.reason;
+          console.error(`[${target.id}] CIRCUIT BREAKER ATIVADO -> status=blocked (worktree preservada).`);
+        } else if (r.wtPath) {
+          runGit(["worktree", "remove", "--force", r.wtPath]);
+          runGit(["branch", "-D", r.branch]);
+        }
+        continue;
+      }
+
+      // Sequential merge on baseBranch
+      const merge = runGit(["merge", "--no-ff", r.branch, "-m", `feat(${target.id}): integrate ${target.title}`]);
+      if (!merge.ok) {
+        runGit(["merge", "--abort"]);
+        target.attempts = (target.attempts || 0) + 1;
+        target.status = "blocked";
+        target.blocked_reason = `Conflito de merge em ${r.branch}: ${merge.stderr}`;
+        console.error(`[${target.id}] Conflito de merge -> status=blocked (branch preservada).`);
+        continue;
+      }
+
+      // Full test suite after merge
+      const fullTest = runShell("npm test");
+      if (!fullTest.ok) {
+        runGit(["reset", "--hard", "HEAD~1"]);
+        target.attempts = (target.attempts || 0) + 1;
+        target.last_feedback = `Suíte global (npm test) falhou após merge:\n${fullTest.output.slice(0, 600)}`;
+        if (target.attempts >= MAX_ATTEMPTS) {
+          target.status = "blocked";
+          target.blocked_reason = target.last_feedback;
+        }
+        continue;
+      }
+
+      target.status = "done";
+      delete target.last_feedback;
+      delete target.blocked_reason;
+      integratedIds.push(target.id);
+
+      // Clean up integrated worktree + branch
+      runGit(["worktree", "remove", "--force", r.wtPath]);
+      runGit(["branch", "-d", r.branch]);
+    }
+
+    saveTasksFile(current);
+    runGit(["add", ".swarm/TASKS.json"]);
+    if (runGit(["status", "--porcelain"]).stdout) {
+      const label = integratedIds.length ? integratedIds.join(", ") : "circuit-breaker/retry";
+      runGit(["commit", "-m", `chore(swarm): wave ${waveNum} (${label})`]);
+    }
+  } while (RUN_ALL);
+}
+
+main().catch((err) => {
+  console.error("Erro fatal no swarm-run:", err.message);
+  process.exit(1);
+});
