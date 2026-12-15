@@ -264,6 +264,8 @@ async function runSingleTask(task, baseBranch, token) {
       "executor",
       "--model",
       "sonnet",
+      "--max-turns",
+      "15",
       "--permission-mode",
       "bypassPermissions",
       "-p",
@@ -338,6 +340,8 @@ async function runSingleTask(task, baseBranch, token) {
       "critic",
       "--model",
       "haiku",
+      "--max-turns",
+      "8",
       "--disallowedTools",
       "Write,Edit",
       "-p",
@@ -457,12 +461,29 @@ async function main() {
         continue;
       }
 
-      // Full test suite after merge
-      const fullTest = runShell("npm test");
-      if (!fullTest.ok) {
+      // Cumulative post-merge regression verification (avoids failing on future pending TDD stubs)
+      const verifyCmds = new Set([target.verify_cmd]);
+      for (const t of current.tasks) {
+        if (t.status === "done" && t.verify_cmd) verifyCmds.add(t.verify_cmd);
+      }
+      const allNowDone = current.tasks.every((t) => t.id === target.id || t.status === "done");
+      if (allNowDone) {
+        verifyCmds.add(current.global_test_cmd || "npm test");
+      }
+
+      let regressionFail = null;
+      for (const cmd of verifyCmds) {
+        const res = runShell(cmd);
+        if (!res.ok) {
+          regressionFail = { cmd, output: res.output };
+          break;
+        }
+      }
+
+      if (regressionFail) {
         runGit(["reset", "--hard", "HEAD~1"]);
         target.attempts = (target.attempts || 0) + 1;
-        target.last_feedback = `Suíte global (npm test) falhou após merge:\n${fullTest.output.slice(0, 600)}`;
+        target.last_feedback = `Regressão pós-merge falhou (${regressionFail.cmd}):\n${regressionFail.output.slice(0, 600)}`;
         if (target.attempts >= MAX_ATTEMPTS) {
           target.status = "blocked";
           target.blocked_reason = target.last_feedback;
