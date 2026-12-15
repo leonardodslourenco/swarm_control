@@ -6,7 +6,9 @@
     baseDir: "",
     activeProject: null,
     sessionsByProject: {}, // { [projectPath]: sessionId }
+    chatIdsByProject: {}, // { [projectPath]: chatId }
     messagesByProject: {}, // { [projectPath]: Array<{ role, text, tools?, meta?, archResult? }> }
+    historyItems: [],
     activeEventSource: null,
     modalMode: "create", // "create" | "register"
     isSending: false,
@@ -181,7 +183,143 @@
     state.activeProject = project;
     updateProjectHeader();
     renderChat();
-    await loadBlackboard();
+    await Promise.all([loadBlackboard(), loadChatHistory()]);
+  }
+
+  // ---------------- Persistent Chat History (+ CLI Sessions) ----------------
+  function formatShortDate(iso) {
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "";
+    }
+  }
+
+  async function loadChatHistory() {
+    if (!state.activeProject) return;
+    try {
+      const res = await api(`/api/chats?path=${encodeURIComponent(state.activeProject.path)}`);
+      state.historyItems = res.chats || [];
+      renderHistoryList();
+    } catch {
+      state.historyItems = [];
+      renderHistoryList();
+    }
+  }
+
+  function renderHistoryList() {
+    const el = $("history-list");
+    if (!el) return;
+    const activeChatId = state.activeProject ? state.chatIdsByProject[state.activeProject.path] : "";
+
+    if (!state.historyItems.length) {
+      el.innerHTML = `<div style="padding:12px;color:var(--muted);font-size:12px">Ainda sem histórico neste projeto. Envia uma mensagem para gravar automaticamente.</div>`;
+      return;
+    }
+
+    el.innerHTML = state.historyItems
+      .map((item) => {
+        const isActive = item.id === activeChatId;
+        const canDelete = item.source === "dashboard";
+        return `
+          <div class="history-item ${isActive ? "active" : ""}" data-chat-id="${escapeHtml(item.id)}">
+            <div class="history-item-main">
+              <div class="history-item-title">${escapeHtml(item.title)}</div>
+              <div class="history-item-meta">
+                <span class="source-tag">${item.source === "cli" ? "CLI" : "Web"}</span>
+                <span>${item.messageCount || 0} msgs</span>
+                <span>${formatShortDate(item.updatedAt)}</span>
+              </div>
+            </div>
+            ${canDelete ? `<button class="history-del" data-del-chat="${escapeHtml(item.id)}" data-tip="Apagar conversa">✕</button>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    el.querySelectorAll(".history-item[data-chat-id]").forEach((row) => {
+      row.addEventListener("click", async (e) => {
+        if (e.target.closest?.("[data-del-chat]")) return;
+        const chatId = row.getAttribute("data-chat-id");
+        await openHistoryChat(chatId);
+      });
+    });
+
+    el.querySelectorAll("[data-del-chat]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const chatId = btn.getAttribute("data-del-chat");
+        await api(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
+        if (state.activeProject && state.chatIdsByProject[state.activeProject.path] === chatId) {
+          clearActiveChat();
+        }
+        await loadChatHistory();
+      });
+    });
+  }
+
+  async function openHistoryChat(chatId) {
+    if (!state.activeProject) return;
+    try {
+      const res = await api(
+        `/api/chats/${encodeURIComponent(chatId)}?path=${encodeURIComponent(state.activeProject.path)}`
+      );
+      const chat = res.chat;
+      if (!chat) return;
+      const key = state.activeProject.path;
+      state.chatIdsByProject[key] = chat.id;
+      if (chat.sessionId) state.sessionsByProject[key] = chat.sessionId;
+      else delete state.sessionsByProject[key];
+      state.messagesByProject[key] = (chat.messages || []).map((m) => ({
+        role: m.role,
+        text: m.text,
+        tools: m.tools || [],
+        meta: m.meta || (m.role === "assistant" ? "Swarm" : ""),
+      }));
+      updateProjectHeader();
+      renderChat();
+      renderHistoryList();
+    } catch (err) {
+      appendLogLine(`[erro] Falha ao abrir chat: ${err.message}`);
+    }
+  }
+
+  async function persistActiveChat() {
+    if (!state.activeProject) return;
+    const key = state.activeProject.path;
+    const msgs = state.messagesByProject[key] || [];
+    if (!msgs.length) return;
+
+    let chatId = state.chatIdsByProject[key];
+    if (!chatId || chatId.startsWith("cli:")) {
+      chatId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      state.chatIdsByProject[key] = chatId;
+    }
+
+    const firstUser = msgs.find((m) => m.role === "user");
+    const title = firstUser ? firstUser.text.replace(/\s+/g, " ").slice(0, 64) : "Conversa";
+
+    try {
+      await api("/api/chats", {
+        method: "POST",
+        body: JSON.stringify({
+          id: chatId,
+          projectPath: key,
+          sessionId: state.sessionsByProject[key] || "",
+          title,
+          messages: msgs.map((m) => ({
+            role: m.role,
+            text: m.text,
+            tools: m.tools || [],
+            meta: m.meta || "",
+          })),
+        }),
+      });
+      await loadChatHistory();
+    } catch {
+      // ignore persistence failure
+    }
   }
 
   function updateProjectHeader() {
@@ -522,6 +660,7 @@
             }
             renderChat();
             loadBlackboard();
+            persistActiveChat();
           }
         });
       }
@@ -537,9 +676,11 @@
   function clearActiveChat() {
     if (!state.activeProject) return;
     delete state.sessionsByProject[state.activeProject.path];
+    delete state.chatIdsByProject[state.activeProject.path];
     state.messagesByProject[state.activeProject.path] = [];
     updateProjectHeader();
     renderChat();
+    renderHistoryList();
   }
 
   async function runSwarmAction(mode, mirrorToChat = false) {
@@ -709,6 +850,13 @@
         }
       });
     });
+
+    // History sidebar toggle
+    $("btn-toggle-history").addEventListener("click", () => {
+      $("history-drawer").classList.toggle("hidden");
+      loadChatHistory();
+    });
+    $("btn-close-history").addEventListener("click", () => $("history-drawer").classList.add("hidden"));
 
     // Drawer toggle & tabs
     $("btn-toggle-drawer").addEventListener("click", () => {

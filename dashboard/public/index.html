@@ -25,6 +25,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-toggle-history" class="btn btn-sm btn-ghost" data-tip="Abre o histórico de conversas deste projeto (Dashboard + sessões CLI do claude-swarm)" data-tip-pos="bottom">🕒 Histórico</button>
         <button id="btn-new-chat" class="btn btn-sm btn-ghost" data-tip="Limpa a conversa atual e inicia uma nova sessão sem context rot (/clear)" data-tip-pos="bottom">+ Novo Chat</button>
         <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" data-tip="Abre/fecha o painel técnico: tarefas DAG, Blackboard (.swarm/), handoffs e logs" data-tip-pos="bottom-left">
           Painel Swarm <span id="drawer-task-badge" class="pill-count">0/0</span>
@@ -32,8 +33,16 @@
       </div>
     </header>
 
-    <!-- Main Area: Antigravity-style Centered Chat + Collapsible Swarm Drawer -->
+    <!-- Main Area: History Sidebar + Antigravity-style Centered Chat + Collapsible Swarm Drawer -->
     <div class="workspace">
+      <aside class="history-drawer hidden" id="history-drawer">
+        <div class="drawer-header">
+          <span class="history-title">Histórico de Chats</span>
+          <button id="btn-close-history" class="btn-icon" data-tip="Fechar histórico" data-tip-pos="bottom-left">✕</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </aside>
+
       <main class="chat-stage" id="chat-stage">
         <!-- Empty Welcome State -->
         <section class="chat-hero" id="chat-hero">

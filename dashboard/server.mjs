@@ -10,6 +10,7 @@ export function createDashboardServer(deps = {}) {
     omnirouteControl,
     projectManager,
     swarmActions,
+    chatHistory,
     publicDir = path.join(process.cwd(), "dashboard", "public"),
   } = deps;
 
@@ -25,7 +26,7 @@ export function createDashboardServer(deps = {}) {
 
     // CORS headers for local development
     res.setHeader("Access-Control-Allow-Origin", `http://${host}:${port}`);
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
     if (method === "OPTIONS") {
@@ -176,6 +177,43 @@ export function createDashboardServer(deps = {}) {
         : [];
       sendJson(res, 200, { baseDir, projects });
       return;
+    }
+
+    if (pathname === "/api/chats" && method === "GET") {
+      const projectPath = parsedUrl.query.path;
+      if (!projectPath) {
+        sendJson(res, 400, { error: "Missing path query parameter" });
+        return;
+      }
+      const chats = chatHistory ? chatHistory.listChats(projectPath) : [];
+      sendJson(res, 200, { chats });
+      return;
+    }
+
+    if (pathname === "/api/chats" && method === "POST") {
+      const result = chatHistory ? chatHistory.saveChat(jsonBody) : { ok: false, error: "History unavailable" };
+      sendJson(res, 200, result);
+      return;
+    }
+
+    const chatMatch = pathname.match(/^\/api\/chats\/(.+)$/);
+    if (chatMatch) {
+      const chatId = decodeURIComponent(chatMatch[1]);
+      if (method === "GET") {
+        const projectPath = parsedUrl.query.path || "";
+        const chat = chatHistory ? chatHistory.getChat(projectPath, chatId) : null;
+        if (!chat) {
+          sendJson(res, 404, { error: "Chat not found" });
+          return;
+        }
+        sendJson(res, 200, { chat });
+        return;
+      }
+      if (method === "DELETE") {
+        const result = chatHistory ? chatHistory.deleteChat(chatId) : { ok: false };
+        sendJson(res, 200, result);
+        return;
+      }
     }
 
     if (pathname === "/api/chat" && method === "POST") {
@@ -373,7 +411,8 @@ if (isDirectRun) {
     import("./omnirouteControl.mjs"),
     import("./projectManager.mjs"),
     import("./swarmActions.mjs"),
-  ]).then(([omnirouteControl, projectManager, swarmActions]) => {
+    import("./chatHistory.mjs"),
+  ]).then(([omnirouteControl, projectManager, swarmActions, chatHistory]) => {
     try {
       projectManager.registerProject(process.cwd());
     } catch {
@@ -386,6 +425,7 @@ if (isDirectRun) {
       omnirouteControl,
       projectManager,
       swarmActions: swarmActions.createActionRunner(),
+      chatHistory,
       publicDir: path.join(path.dirname(url.fileURLToPath(import.meta.url)), "public"),
     };
 
