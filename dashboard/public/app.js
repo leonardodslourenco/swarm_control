@@ -371,10 +371,16 @@
     }
   }
 
+  function statusLabel(status) {
+    if (status === "done") return "concluída";
+    if (status === "blocked") return "bloqueada";
+    return "pendente";
+  }
+
   function renderTasks(tasks) {
     const el = $("tasks-container");
     if (!tasks.length) {
-      el.innerHTML = `<div class="task-card" style="color:var(--muted)">Sem tarefas em .swarm/TASKS.json. Usa o modo <strong>Arquiteto</strong> no chat para gerar!</div>`;
+      el.innerHTML = `<div class="task-card" style="color:var(--muted)">Ainda não existem tarefas planeadas. Usa o <strong>✨ Assistente</strong> ou o modo <strong>Planeador</strong> no chat!</div>`;
       return;
     }
     el.innerHTML = tasks
@@ -383,11 +389,11 @@
         <div class="task-card">
           <div class="task-head">
             <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
-            <span class="badge ${escapeHtml(t.status || "pending")}">${escapeHtml(t.status || "pending")}</span>
+            <span class="badge ${escapeHtml(t.status || "pending")}">${statusLabel(t.status)}</span>
           </div>
           <div class="task-meta">
-            deps: ${(t.depends_on || []).join(", ") || "nenhuma"} · attempts: ${t.attempts || 0}<br>
-            files: ${(t.allowed_files || []).join(", ")}
+            depende de: ${(t.depends_on || []).join(", ") || "nenhuma"} · tentativas: ${t.attempts || 0}<br>
+            ficheiros: ${(t.allowed_files || []).join(", ")}
           </div>
         </div>
       `
@@ -398,7 +404,7 @@
   function renderHandoffs(handoffs) {
     const el = $("handoffs-container");
     if (!handoffs.length) {
-      el.innerHTML = `<div class="handoff-card" style="color:var(--muted)">Ainda não existem handoffs em .swarm/handoffs/.</div>`;
+      el.innerHTML = `<div class="handoff-card" style="color:var(--muted)">Ainda não existem relatórios de tarefas concluídas.</div>`;
       return;
     }
     el.innerHTML = handoffs

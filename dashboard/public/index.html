@@ -25,11 +25,11 @@
       </div>
 
       <div class="topbar-right">
-        <button id="btn-open-wizard" class="btn btn-sm btn-primary" data-tip="Abre o Assistente Guiado: descreve a tua ideia e o Swarm cria o projeto, plano, testes e código automaticamente" data-tip-pos="bottom">✨ Assistente</button>
-        <button id="btn-toggle-history" class="btn btn-sm btn-ghost" data-tip="Abre o histórico de conversas deste projeto (Dashboard + sessões CLI do claude-swarm)" data-tip-pos="bottom">🕒 Histórico</button>
-        <button id="btn-new-chat" class="btn btn-sm btn-ghost" data-tip="Limpa a conversa atual e inicia uma nova sessão sem context rot (/clear)" data-tip-pos="bottom">+ Novo Chat</button>
-        <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" data-tip="Abre/fecha o painel técnico: tarefas DAG, Blackboard (.swarm/), handoffs e logs" data-tip-pos="bottom-left">
-          Painel Swarm <span id="drawer-task-badge" class="pill-count">0/0</span>
+        <button id="btn-open-wizard" class="btn btn-sm btn-primary" data-tip="Assistente passo a passo: descreve a tua ideia e os agentes criam o projeto, plano, testes e código automaticamente" data-tip-pos="bottom">✨ Assistente</button>
+        <button id="btn-toggle-history" class="btn btn-sm btn-ghost" data-tip="Ver e retomar conversas anteriores deste projeto" data-tip-pos="bottom">🕒 Histórico</button>
+        <button id="btn-new-chat" class="btn btn-sm btn-ghost" data-tip="Começar uma conversa limpa do zero" data-tip-pos="bottom">+ Novo Chat</button>
+        <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" data-tip="Ver lista de tarefas, plano do projeto, relatórios dos agentes e atividade em tempo real" data-tip-pos="bottom-left">
+          Painel do Projeto <span id="drawer-task-badge" class="pill-count">0/0</span>
         </button>
       </div>
     </header>
@@ -52,15 +52,15 @@
           <p class="hero-sub">
             Seleciona um projeto abaixo ou usa o Assistente Guiado para construir um projeto completo sem tocar no terminal.
           </p>
-          <button id="btn-hero-wizard" class="btn btn-primary hero-cta" data-tip="Fluxo guiado sem comandos: 1. Ideia → 2. Plano DAG → 3. Testes & Swarm → 4. Projeto Pronto">
+          <button id="btn-hero-wizard" class="btn btn-primary hero-cta" data-tip="Fluxo passo a passo: 1. Ideia → 2. Rever Plano → 3. Construir Automaticamente → 4. Projeto Pronto">
             ✨ Criar Projeto Guiado (1-Clique)
           </button>
           <div class="quick-chips">
-            <button class="chip" data-quick="/architect " data-tip="Gera SPEC.md, CONTRACTS.md e TASKS.json a partir da tua descrição">🏗️ Gerar .swarm/ (Arquiteto)</button>
-            <button class="chip" data-quick="/dry-run" data-tip="Simula a próxima vaga do DAG com 0 tokens (sem chamar modelos)">🔍 Ver DAG (--dry-run)</button>
-            <button class="chip" data-quick="/wave" data-tip="Corre a próxima vaga paralela (até 3 agentes isolados + revisão do critic)">🐝 Correr 1 Vaga (--wave)</button>
-            <button class="chip" data-quick="/all" data-tip="Executa todas as vagas pendentes automaticamente até concluir ou bloquear">🚀 Correr Tudo (--all)</button>
-            <button class="chip" data-quick="/test" data-tip="Executa a suíte de testes (npm test) no projeto selecionado">✅ Correr Testes</button>
+            <button class="chip" data-quick="/architect " data-tip="Cria automaticamente o plano e a lista de tarefas a partir da tua descrição">🏗️ Planear Projeto</button>
+            <button class="chip" data-quick="/dry-run" data-tip="Mostra quais tarefas estão prontas a seguir, sem alterar ficheiros nem gastar créditos">🔍 Simular Próximo Passo</button>
+            <button class="chip" data-quick="/wave" data-tip="Executa apenas o próximo grupo de tarefas em paralelo (até 3 agentes) com revisão automática">🐝 Executar Próximo Passo</button>
+            <button class="chip" data-quick="/all" data-tip="Executa todas as tarefas pendentes automaticamente até concluir o projeto">🚀 Construir Tudo</button>
+            <button class="chip" data-quick="/test" data-tip="Corre os testes automáticos para confirmar que o projeto funciona sem erros">✅ Testar Projeto</button>
           </div>
         </section>
 
@@ -77,8 +77,8 @@
             </div>
             <div id="project-list" class="popover-list"></div>
             <div class="popover-divider"></div>
-            <button id="btn-create-project" class="popover-action" data-tip="Cria pasta nova, copia o template completo do Swarm e inicializa Git">
-              <span>📁+</span> New Project (Scaffold Swarm)
+            <button id="btn-create-project" class="popover-action" data-tip="Cria uma pasta nova já preparada para trabalhar com os agentes">
+              <span>📁+</span> Novo Projeto
             </button>
             <button id="btn-register-project" class="popover-action" data-tip="Adiciona uma pasta já existente no teu computador à lista de projetos">
               <span>📂</span> Abrir Pasta Existente...
@@ -88,14 +88,14 @@
           <div class="composer-card">
             <!-- Top Pills Row (just like Antigravity) -->
             <div class="composer-top">
-              <span class="context-pill static" data-tip="Execução 100% local em 127.0.0.1 (sem expor portas à internet)">💻 Localhost</span>
-              <button id="btn-project-picker" class="context-pill picker" type="button" data-tip="Selecionar projeto ativo, pesquisar pastas ou criar um novo projeto">
+              <span class="context-pill static" data-tip="Execução 100% local no teu computador (sem expor nada à internet)">💻 Localhost</span>
+              <button id="btn-project-picker" class="context-pill picker" type="button" data-tip="Mudar de projeto, pesquisar pastas ou criar um novo projeto">
                 <span>📁</span>
                 <span id="active-project-name">Selecionar Projeto</span>
                 <span class="caret">▾</span>
               </button>
-              <span id="active-project-branch" class="context-pill branch hidden" data-tip="Branch Git atual do projeto selecionado">⎇ main</span>
-              <span id="chat-session-pill" class="context-pill session hidden" data-tip="Sessão contínua ativa (--resume): mantém memória entre mensagens">● Sessão ativa</span>
+              <span id="active-project-branch" class="context-pill branch hidden" data-tip="Versão (branch Git) ativa neste projeto">⎇ main</span>
+              <span id="chat-session-pill" class="context-pill session hidden" data-tip="Conversa contínua ativa: o agente lembra-se das mensagens anteriores">● Conversa ativa</span>
             </div>
 
             <!-- Input Area -->
@@ -103,22 +103,22 @@
               id="chat-input"
               class="composer-input"
               rows="2"
-              placeholder="Pergunta qualquer coisa, ou usa /architect, /wave, /all, /dry-run, /test, /clear..."
+              placeholder="Escreve o que queres fazer ou alterar neste projeto..."
             ></textarea>
 
             <!-- Bottom Controls Row -->
             <div class="composer-bottom">
               <div class="composer-selectors">
-                <span class="tip-wrap" data-tip="Chat: conversa direta no projeto | Arquiteto: gera os ficheiros .swarm/">
+                <span class="tip-wrap" data-tip="Conversa Direta: fala e edita o projeto diretamente | Planeador: gera a lista de tarefas">
                   <select id="chat-mode-select" class="mini-select">
-                    <option value="chat">⚡ Chat (Fast Lane)</option>
-                    <option value="architect">🏗️ Arquiteto (Gerar .swarm/)</option>
+                    <option value="chat">⚡ Conversa Direta</option>
+                    <option value="architect">🏗️ Planeador (Criar Tarefas)</option>
                   </select>
                 </span>
-                <span class="tip-wrap" data-tip="Combo do OmniRoute: swarm-exec (código completo) ou swarm-critic (respostas rápidas)">
+                <span class="tip-wrap" data-tip="Modo Completo: melhor para programar | Modo Rápido: ideal para perguntas curtas">
                   <select id="chat-model-select" class="mini-select">
-                    <option value="sonnet">✦ swarm-exec (Executores)</option>
-                    <option value="haiku">⚡ swarm-critic (Rápido)</option>
+                    <option value="sonnet">✦ Modo Completo (Código)</option>
+                    <option value="haiku">⚡ Modo Rápido (Respostas)</option>
                   </select>
                 </span>
               </div>
@@ -134,60 +134,60 @@
       <aside class="swarm-drawer hidden" id="swarm-drawer">
         <div class="drawer-header">
           <div class="drawer-tabs">
-            <button class="tab-btn active" data-tab="tasks">Tarefas (DAG)</button>
-            <button class="tab-btn" data-tab="blackboard">Blackboard</button>
-            <button class="tab-btn" data-tab="handoffs">Handoffs</button>
-            <button class="tab-btn" data-tab="logs">Logs</button>
+            <button class="tab-btn active" data-tab="tasks" data-tip="Lista de tarefas planeadas e botões para executar os agentes" data-tip-pos="bottom">Tarefas</button>
+            <button class="tab-btn" data-tab="blackboard" data-tip="Ver ou editar o plano, especificações e regras do projeto" data-tip-pos="bottom">Plano</button>
+            <button class="tab-btn" data-tab="handoffs" data-tip="Resumos escritos pelos agentes após concluírem cada tarefa" data-tip-pos="bottom">Relatórios</button>
+            <button class="tab-btn" data-tab="logs" data-tip="Registo detalhado em tempo real do que está a ser executado" data-tip-pos="bottom">Atividade</button>
           </div>
-          <button id="btn-close-drawer" class="btn-icon" title="Fechar painel">✕</button>
+          <button id="btn-close-drawer" class="btn-icon" data-tip="Fechar painel" data-tip-pos="bottom-left">✕</button>
         </div>
 
         <div class="drawer-body">
-          <!-- Tab 1: DAG Tasks & Actions -->
+          <!-- Tab 1: Tasks & Actions -->
           <section class="tab-panel active" data-panel="tasks">
             <div class="action-row">
-              <button id="btn-dry-run" class="btn btn-sm btn-ghost" data-tip="Valida o DAG e mostra a próxima vaga sem gastar tokens" data-tip-pos="bottom">Dry-Run</button>
-              <button id="btn-run-wave" class="btn btn-sm btn-primary" data-tip="Executa a próxima vaga paralela (até 3 agentes + critic)" data-tip-pos="bottom">1 Vaga</button>
-              <button id="btn-run-all" class="btn btn-sm btn-primary" data-tip="Executa todas as vagas pendentes até concluir" data-tip-pos="bottom">Correr Tudo</button>
-              <button id="btn-run-tests" class="btn btn-sm btn-ghost" data-tip="Corre npm test no projeto selecionado" data-tip-pos="bottom">Testes</button>
-              <button id="btn-open-terminal" class="btn btn-sm btn-ghost" data-tip="Abre uma janela PowerShell na pasta do projeto" data-tip-pos="bottom-left">Terminal</button>
+              <button id="btn-dry-run" class="btn btn-sm btn-ghost" data-tip="Mostra quais tarefas estão prontas a seguir, sem alterar ficheiros nem gastar créditos" data-tip-pos="bottom">Simular</button>
+              <button id="btn-run-wave" class="btn btn-sm btn-primary" data-tip="Executa o próximo grupo de tarefas em paralelo (até 3 agentes) com revisão automática" data-tip-pos="bottom">Próximo Passo</button>
+              <button id="btn-run-all" class="btn btn-sm btn-primary" data-tip="Executa todas as tarefas pendentes automaticamente até concluir o projeto" data-tip-pos="bottom">Construir Tudo</button>
+              <button id="btn-run-tests" class="btn btn-sm btn-ghost" data-tip="Corre os testes automáticos para confirmar que o projeto funciona sem erros" data-tip-pos="bottom">Testar</button>
+              <button id="btn-open-terminal" class="btn btn-sm btn-ghost" data-tip="Abre uma janela de terminal diretamente na pasta deste projeto" data-tip-pos="bottom-left">Terminal</button>
             </div>
             <div id="tasks-container" class="tasks-list"></div>
           </section>
 
-          <!-- Tab 2: Architect Form + Blackboard Editors -->
+          <!-- Tab 2: Architect Form + Plan Editors -->
           <section class="tab-panel" data-panel="blackboard">
             <form id="architect-form" class="arch-form">
-              <h4>Gerador de Contexto (Arquiteto)</h4>
-              <label>Objetivo
+              <h4>Gerar Novo Plano de Tarefas</h4>
+              <label>O que queres construir?
                 <textarea id="arch-goal" rows="2" placeholder="Descreve o que queres construir..."></textarea>
               </label>
               <div class="form-grid">
-                <label>Stack
-                  <input id="arch-stack" type="text" placeholder="Node.js ESM, zero deps...">
+                <label>Tecnologias
+                  <input id="arch-stack" type="text" placeholder="Node.js, HTML/CSS/JS...">
                 </label>
                 <label>Comando de Testes
                   <input id="arch-test-cmd" type="text" value="npm test">
                 </label>
               </div>
-              <label>Restrições
-                <input id="arch-constraints" type="text" placeholder="Localhost apenas, sem segredos...">
+              <label>Restrições (opcional)
+                <input id="arch-constraints" type="text" placeholder="Apenas local, tema escuro...">
               </label>
-              <button id="btn-generate-context" type="submit" class="btn btn-sm btn-primary" data-tip="Chama o Arquiteto para gerar SPEC.md, CONTRACTS.md e TASKS.json">Gerar Contexto (.swarm/)</button>
+              <button id="btn-generate-context" type="submit" class="btn btn-sm btn-primary" data-tip="Gera automaticamente o plano, especificações e lista de tarefas">Gerar Plano</button>
             </form>
 
             <div class="bb-editors">
               <div class="bb-actions">
-                <button id="btn-save-blackboard" class="btn btn-sm btn-ghost" data-tip="Grava os 3 ficheiros editados em .swarm/ (valida o JSON)">Guardar Ficheiros</button>
-                <button id="btn-commit-blackboard" class="btn btn-sm btn-primary" data-tip="Faz git add + git commit aos ficheiros de .swarm/ no projeto">Commit Contexto</button>
+                <button id="btn-save-blackboard" class="btn btn-sm btn-ghost" data-tip="Grava as alterações feitas ao plano do projeto">Guardar Plano</button>
+                <button id="btn-commit-blackboard" class="btn btn-sm btn-primary" data-tip="Guarda uma versão (commit) do plano para os agentes poderem arrancar">Gravar Versão</button>
               </div>
-              <label>.swarm/SPEC.md
+              <label>Especificação (.swarm/SPEC.md)
                 <textarea id="editor-spec" rows="5"></textarea>
               </label>
-              <label>.swarm/CONTRACTS.md
+              <label>Regras Técnicas (.swarm/CONTRACTS.md)
                 <textarea id="editor-contracts" rows="6"></textarea>
               </label>
-              <label>.swarm/TASKS.json
+              <label>Lista de Tarefas (.swarm/TASKS.json)
                 <textarea id="editor-tasks" rows="6"></textarea>
               </label>
             </div>
@@ -218,7 +218,7 @@
         <div class="wizard-stepper">
           <div class="step-pill active" data-wstep="1"><span>1</span> Ideia</div>
           <div class="step-sep">›</div>
-          <div class="step-pill" data-wstep="2"><span>2</span> Plano & DAG</div>
+          <div class="step-pill" data-wstep="2"><span>2</span> Rever Plano</div>
           <div class="step-sep">›</div>
           <div class="step-pill" data-wstep="3"><span>3</span> Construir</div>
           <div class="step-sep">›</div>
