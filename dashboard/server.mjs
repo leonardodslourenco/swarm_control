@@ -335,40 +335,47 @@ export function createDashboardServer(deps = {}) {
   return { server, start, stop };
 }
 
-// CLI auto-start when run directly
-if (import.meta.url === `file://${process.argv[1]}`) {
-  // Import the dependency modules
-  import("./omnirouteControl.mjs").then((omnirouteControl) => {
-    import("./projectManager.mjs").then((projectManager) => {
-      import("./swarmActions.mjs").then((swarmActions) => {
-        const deps = {
-          host: "127.0.0.1",
-          port: 4173,
-          omnirouteControl,
-          projectManager,
-          swarmActions: swarmActions.createActionRunner(),
-          publicDir: path.join(process.cwd(), "dashboard", "public"),
-        };
+// CLI auto-start when run directly (cross-platform Windows/POSIX safe)
+const isDirectRun =
+  process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(process.argv[1])).href;
 
-        const instance = createDashboardServer(deps);
-        instance.start().then(({ url }) => {
-          console.log(`Dashboard server running at ${url}`);
-        }).catch((err) => {
-          console.error("Failed to start dashboard server:", err);
-          process.exit(1);
-        });
+if (isDirectRun) {
+  Promise.all([
+    import("./omnirouteControl.mjs"),
+    import("./projectManager.mjs"),
+    import("./swarmActions.mjs"),
+  ]).then(([omnirouteControl, projectManager, swarmActions]) => {
+    try {
+      projectManager.registerProject(process.cwd());
+    } catch {
+      // ignore if registry cannot be initialized
+    }
 
-        // Handle graceful shutdown
-        process.on("SIGINT", async () => {
-          console.log("\nShutting down...");
-          await instance.stop();
-          process.exit(0);
-        });
-        process.on("SIGTERM", async () => {
-          await instance.stop();
-          process.exit(0);
-        });
-      });
+    const deps = {
+      host: "127.0.0.1",
+      port: Number(process.env.SWARM_DASHBOARD_PORT) || 4173,
+      omnirouteControl,
+      projectManager,
+      swarmActions: swarmActions.createActionRunner(),
+      publicDir: path.join(path.dirname(url.fileURLToPath(import.meta.url)), "public"),
+    };
+
+    const instance = createDashboardServer(deps);
+    instance.start().then(({ url: serverUrl }) => {
+      console.log(`Swarm Control Dashboard ativa em ${serverUrl}`);
+    }).catch((err) => {
+      console.error("Failed to start dashboard server:", err);
+      process.exit(1);
+    });
+
+    process.on("SIGINT", async () => {
+      console.log("\nShutting down...");
+      await instance.stop();
+      process.exit(0);
+    });
+    process.on("SIGTERM", async () => {
+      await instance.stop();
+      process.exit(0);
     });
   });
 }
