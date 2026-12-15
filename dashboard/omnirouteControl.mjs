@@ -131,7 +131,7 @@ export async function stopOmniRoute(options = {}) {
 export async function listCombos(options = {}) {
   const {
     tokenPath = path.join(os.homedir(), ".config", "omniroute", "token"),
-    fetchFn,
+    fetchFn = globalThis.fetch,
     baseUrl = OMNIROUTE_URL,
   } = options;
 
