@@ -382,7 +382,7 @@ export function createActionRunner(options = {}) {
       "--permission-mode",
       "bypassPermissions",
       "--max-turns",
-      "15",
+      "25",
       "--output-format",
       "stream-json",
       "--verbose",
@@ -447,6 +447,9 @@ export function createActionRunner(options = {}) {
         }
         if (typeof ev.result === "string" && ev.result.trim()) {
           finalText = ev.result;
+        } else if (ev.subtype === "error_max_turns") {
+          finalText = (finalText ? finalText + "\n\n" : "") + "⚠️ Atingiu o limite de turnos desta resposta. Escreve **\"continua\"** para retomar exatamente de onde parou.";
+          emit(id, "assistant", { text: finalText });
         }
       }
     }
