@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "T-01",
+      "title": "Implementar computeStats em src/mathUtils.mjs",
+      "description": "Implementar a função exportada computeStats(values) em src/mathUtils.mjs cumprindo rigorosamente .swarm/CONTRACTS.md.",
+      "status": "pending",
+      "depends_on": [],
+      "allowed_files": [
+        "src/mathUtils.mjs"
+      ],
+      "verify_cmd": "node --test tests/mathUtils.test.mjs",
+      "attempts": 0
+    },
+    {
+      "id": "T-02",
+      "title": "Implementar slugify e wordFrequency em src/textUtils.mjs",
+      "description": "Implementar as funções exportadas slugify(text) e wordFrequency(text) em src/textUtils.mjs cumprindo rigorosamente .swarm/CONTRACTS.md.",
+      "status": "pending",
+      "depends_on": [],
+      "allowed_files": [
+        "src/textUtils.mjs"
+      ],
+      "verify_cmd": "node --test tests/textUtils.test.mjs",
+      "attempts": 0
+    },
+    {
+      "id": "T-03",
+      "title": "Implementar buildSummaryReport em src/report.mjs",
+      "description": "Implementar buildSummaryReport({ title, body, scores }) em src/report.mjs integrando computeStats de ./mathUtils.mjs e slugify/wordFrequency de ./textUtils.mjs conforme .swarm/CONTRACTS.md.",
+      "status": "pending",
+      "depends_on": [
+        "T-01",
+        "T-02"
+      ],
+      "allowed_files": [
+        "src/report.mjs"
+      ],
+      "verify_cmd": "node --test tests/report.test.mjs",
+      "attempts": 0
+    }
+  ]
+}
