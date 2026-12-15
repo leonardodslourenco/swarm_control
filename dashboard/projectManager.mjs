@@ -1,19 +1,321 @@
-// Stub D-02: Project Manager (to be implemented by Swarm Executor D-02)
-export function listRegisteredProjects() {
-  throw new Error("Not implemented: D-02");
+// dashboard/projectManager.mjs - Project Manager and Blackboard implementation
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const DEFAULT_REGISTRY_PATH = path.join(os.homedir(), ".config", "omniroute", "projects.json");
+const SWARM_TEMPLATE_FILES = [
+  "CLAUDE.md",
+  ".gitignore",
+  ".claudeignore",
+  ".claude/settings.json",
+  ".claude/agents/executor.md",
+  ".claude/agents/critic.md",
+  "scripts/swarm-run.mjs",
+  "scripts/hooks/guard-blast-radius.mjs",
+  "scripts/hooks/syntax-check.mjs",
+];
+
+function copyDirRecursive(src, dest) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, destPath);
+    } else {
+      if (!fs.existsSync(destPath)) {
+        fs.copyFileSync(srcPath, destPath);
+      }
+    }
+  }
 }
-export function registerProject() {
-  throw new Error("Not implemented: D-02");
+
+function readJsonFile(filePath, defaultValue) {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    }
+  } catch {
+    // ignore parse errors, return default
+  }
+  return defaultValue;
 }
-export function createAndScaffoldProject() {
-  throw new Error("Not implemented: D-02");
+
+function writeJsonFile(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
-export function readBlackboard() {
-  throw new Error("Not implemented: D-02");
+
+export function listRegisteredProjects(options = {}) {
+  const { registryPath = DEFAULT_REGISTRY_PATH, defaultProjectPath } = options;
+  const projects = readJsonFile(registryPath, []);
+
+  const result = projects.map((p) => {
+    const resolved = path.resolve(p.path);
+    const exists = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
+    const hasSwarm = exists && fs.existsSync(path.join(resolved, ".swarm"));
+    const hasBlackboard = hasSwarm && fs.existsSync(path.join(resolved, ".swarm", "TASKS.json"));
+
+    let taskSummary = { total: 0, done: 0, pending: 0, blocked: 0 };
+    if (hasBlackboard) {
+      try {
+        const tasks = JSON.parse(fs.readFileSync(path.join(resolved, ".swarm", "TASKS.json"), "utf8"));
+        if (Array.isArray(tasks.tasks)) {
+          taskSummary = tasks.tasks.reduce(
+            (acc, t) => {
+              acc.total++;
+              if (t.status === "done") acc.done++;
+              else if (t.status === "pending") acc.pending++;
+              else if (t.status === "blocked") acc.blocked++;
+              return acc;
+            },
+            { total: 0, done: 0, pending: 0, blocked: 0 }
+          );
+        }
+      } catch {
+        // ignore parse errors
+      }
+    }
+
+    return {
+      name: p.name,
+      path: resolved,
+      exists,
+      hasSwarm,
+      hasBlackboard,
+      taskSummary,
+    };
+  });
+
+  if (result.length === 0 && defaultProjectPath) {
+    const resolved = path.resolve(defaultProjectPath);
+    const exists = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
+    const hasSwarm = exists && fs.existsSync(path.join(resolved, ".swarm"));
+    const hasBlackboard = hasSwarm && fs.existsSync(path.join(resolved, ".swarm", "TASKS.json"));
+    let taskSummary = { total: 0, done: 0, pending: 0, blocked: 0 };
+    if (hasBlackboard) {
+      try {
+        const tasks = JSON.parse(fs.readFileSync(path.join(resolved, ".swarm", "TASKS.json"), "utf8"));
+        if (Array.isArray(tasks.tasks)) {
+          taskSummary = tasks.tasks.reduce(
+            (acc, t) => {
+              acc.total++;
+              if (t.status === "done") acc.done++;
+              else if (t.status === "pending") acc.pending++;
+              else if (t.status === "blocked") acc.blocked++;
+              return acc;
+            },
+            { total: 0, done: 0, pending: 0, blocked: 0 }
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }
+    result.push({
+      name: path.basename(resolved),
+      path: resolved,
+      exists,
+      hasSwarm,
+      hasBlackboard,
+      taskSummary,
+    });
+  }
+
+  return result;
 }
-export function writeBlackboardFiles() {
-  throw new Error("Not implemented: D-02");
+
+export function registerProject(projectPath, options = {}) {
+  const { registryPath = DEFAULT_REGISTRY_PATH } = options;
+
+  if (typeof projectPath !== "string" || projectPath.trim() === "") {
+    return { ok: false, error: "projectPath deve ser string não vazia" };
+  }
+
+  const resolved = path.resolve(projectPath.trim());
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    return { ok: false, error: "Caminho não existe ou não é diretório" };
+  }
+
+  const projects = readJsonFile(registryPath, []);
+  const existingIdx = projects.findIndex((p) => path.resolve(p.path).toLowerCase() === resolved.toLowerCase());
+
+  const projectEntry = { name: path.basename(resolved), path: resolved };
+
+  if (existingIdx >= 0) {
+    projects[existingIdx] = projectEntry;
+  } else {
+    projects.push(projectEntry);
+  }
+
+  writeJsonFile(registryPath, projects);
+
+  return { ok: true, project: projectEntry };
 }
-export function commitBlackboard() {
-  throw new Error("Not implemented: D-02");
+
+export function createAndScaffoldProject({ targetDir, templateRoot = process.cwd(), initGit = true }, options = {}) {
+  const { registryPath = DEFAULT_REGISTRY_PATH } = options;
+
+  const target = path.resolve(targetDir);
+  fs.mkdirSync(target, { recursive: true });
+
+  const copied = [];
+
+  // Copy individual files
+  for (const file of SWARM_TEMPLATE_FILES) {
+    const src = path.join(templateRoot, file);
+    const dest = path.join(target, file);
+    if (fs.existsSync(src) && !fs.existsSync(dest)) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+      copied.push(file);
+    }
+  }
+
+  // Copy .claude/skills/ recursively
+  const skillsSrc = path.join(templateRoot, ".claude", "skills");
+  const skillsDest = path.join(target, ".claude", "skills");
+  if (fs.existsSync(skillsSrc)) {
+    copyDirRecursive(skillsSrc, skillsDest);
+    copied.push(".claude/skills/");
+  }
+
+  // Ensure .swarm/handoffs exists
+  fs.mkdirSync(path.join(target, ".swarm", "handoffs"), { recursive: true });
+
+  // Initialize git if requested
+  let gitInitialized = false;
+  if (initGit && !fs.existsSync(path.join(target, ".git"))) {
+    const result = spawnSync("git", ["init"], { cwd: target, encoding: "utf8" });
+    if (result.status === 0) {
+      gitInitialized = true;
+    }
+  }
+
+  // Register the project
+  registerProject(target, { registryPath });
+
+  return { ok: true, projectPath: target, copied, gitInitialized };
+}
+
+export function readBlackboard(projectPath) {
+  const resolved = path.resolve(projectPath);
+  const swarmDir = path.join(resolved, ".swarm");
+
+  const specPath = path.join(swarmDir, "SPEC.md");
+  const contractsPath = path.join(swarmDir, "CONTRACTS.md");
+  const tasksPath = path.join(swarmDir, "TASKS.json");
+  const handoffsDir = path.join(swarmDir, "handoffs");
+
+  const spec = fs.existsSync(specPath) ? fs.readFileSync(specPath, "utf8") : "";
+  const contracts = fs.existsSync(contractsPath) ? fs.readFileSync(contractsPath, "utf8") : "";
+  const tasksRaw = fs.existsSync(tasksPath) ? fs.readFileSync(tasksPath, "utf8") : "";
+
+  let tasks = [];
+  if (tasksRaw) {
+    try {
+      const parsed = JSON.parse(tasksRaw);
+      if (Array.isArray(parsed.tasks)) {
+        tasks = parsed.tasks;
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }
+
+  const handoffs = [];
+  if (fs.existsSync(handoffsDir)) {
+    const files = fs.readdirSync(handoffsDir).filter((f) => f.endsWith(".md")).sort();
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(handoffsDir, file), "utf8");
+      const id = file.replace(/\.md$/, "");
+      handoffs.push({ id, file, content });
+    }
+  }
+
+  // Git status
+  let gitStatus = "";
+  if (fs.existsSync(path.join(resolved, ".git"))) {
+    const result = spawnSync("git", ["status", "--short"], { cwd: resolved, encoding: "utf8" });
+    gitStatus = result.stdout || "";
+  }
+
+  const exists = fs.existsSync(swarmDir);
+
+  return { exists, spec, contracts, tasksRaw, tasks, handoffs, gitStatus };
+}
+
+export function writeBlackboardFiles(projectPath, { spec, contracts, tasksJson }) {
+  const resolved = path.resolve(projectPath);
+  const swarmDir = path.join(resolved, ".swarm");
+
+  // Validate tasksJson if provided
+  if (tasksJson !== undefined) {
+    try {
+      const parsed = JSON.parse(tasksJson);
+      if (!Array.isArray(parsed.tasks)) {
+        return { ok: false, written: [], error: "tasksJson deve conter objeto com array 'tasks'" };
+      }
+    } catch {
+      return { ok: false, written: [], error: "tasksJson inválido: não é JSON válido" };
+    }
+  }
+
+  fs.mkdirSync(path.join(swarmDir, "handoffs"), { recursive: true });
+
+  const written = [];
+
+  if (spec !== undefined) {
+    fs.writeFileSync(path.join(swarmDir, "SPEC.md"), spec, "utf8");
+    written.push("SPEC.md");
+  }
+  if (contracts !== undefined) {
+    fs.writeFileSync(path.join(swarmDir, "CONTRACTS.md"), contracts, "utf8");
+    written.push("CONTRACTS.md");
+  }
+  if (tasksJson !== undefined) {
+    fs.writeFileSync(path.join(swarmDir, "TASKS.json"), tasksJson, "utf8");
+    written.push("TASKS.json");
+  }
+
+  return { ok: true, written };
+}
+
+export function commitBlackboard(projectPath, message = "chore(swarm): update blackboard context") {
+  const resolved = path.resolve(projectPath);
+  const swarmDir = path.join(resolved, ".swarm");
+
+  if (!fs.existsSync(path.join(resolved, ".git"))) {
+    return { ok: true, committed: false, output: "Não é um repositório git" };
+  }
+
+  const filesToAdd = ["SPEC.md", "CONTRACTS.md", "TASKS.json"].filter((f) => fs.existsSync(path.join(swarmDir, f)));
+
+  if (filesToAdd.length === 0) {
+    return { ok: true, committed: false, output: "Sem alterações para commit." };
+  }
+
+  const addResult = spawnSync("git", ["add", ...filesToAdd], { cwd: swarmDir, encoding: "utf8" });
+  if (addResult.status !== 0) {
+    return { ok: false, committed: false, output: addResult.stderr || addResult.stdout || "Erro ao adicionar arquivos" };
+  }
+
+  // Check if there are staged changes
+  const statusResult = spawnSync("git", ["status", "--porcelain"], { cwd: resolved, encoding: "utf8" });
+  const hasChanges = statusResult.stdout.trim() !== "";
+
+  if (!hasChanges) {
+    return { ok: true, committed: false, output: "Sem alterações para commit." };
+  }
+
+  const commitResult = spawnSync("git", ["commit", "-m", message], { cwd: resolved, encoding: "utf8" });
+
+  return {
+    ok: true,
+    committed: commitResult.status === 0,
+    output: commitResult.stdout || commitResult.stderr || (commitResult.status === 0 ? "Commit realizado" : "Erro no commit"),
+  };
 }
