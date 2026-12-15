@@ -120,6 +120,7 @@ function readToken(tokenPath) {
 export function createActionRunner(options = {}) {
   const { spawnFn, tokenPath } = options;
   const jobs = new Map();
+  const activeChildren = new Map();
   let jobCounter = 0;
   const listeners = new Map();
 
@@ -204,13 +205,17 @@ export function createActionRunner(options = {}) {
       });
 
       child.on("close", (code) => {
+        activeChildren.delete(id);
         resolve({ code: code ?? 0, stdout, stderr });
       });
 
       child.on("error", (err) => {
+        activeChildren.delete(id);
         appendLog(id, `[spawn error] ${err.message}`);
         resolve({ code: 1, stdout, stderr: err.message });
       });
+
+      activeChildren.set(id, child);
     });
   }
 
@@ -481,11 +486,108 @@ export function createActionRunner(options = {}) {
     return { jobId: id, job: jobs.get(id) };
   }
 
+  function bootstrapProject({ projectPath }) {
+    const resolvedTokenPath = tokenPath || join(homedir(), ".config", "omniroute", "token");
+    const token = readToken(resolvedTokenPath);
+    const { jobId: id } = createJob("bootstrap", projectPath);
+
+    const prompt = [
+      "Prepara este repositório para a execução do Swarm (Topologia em Diamante).",
+      "Lê .swarm/SPEC.md, .swarm/CONTRACTS.md e .swarm/TASKS.json.",
+      "Executa APENAS estas tarefas:",
+      "1. Garante que package.json existe (com \"type\": \"module\" e script \"test\" compatível com TASKS.json, se for projeto Node.js).",
+      "2. Cria stubs mínimos vazios/placeholder para os ficheiros listados em allowed_files de cada tarefa (sem implementar a lógica final).",
+      "3. Cria os ficheiros de testes determinísticos referenciados em verify_cmd de cada tarefa, validando rigorosamente os contratos de .swarm/CONTRACTS.md.",
+      "4. NUNCA alteres .swarm/SPEC.md, .swarm/CONTRACTS.md nem .swarm/TASKS.json.",
+      "5. No fim, devolve um resumo curto (<= 6 linhas) dos ficheiros criados.",
+    ].join("\n");
+
+    const env = {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:20128",
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_AUTH_TOKEN: token,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "swarm-exec",
+    };
+
+    const cliArgs = [
+      "--model",
+      "sonnet",
+      "--permission-mode",
+      "bypassPermissions",
+      "--max-turns",
+      "12",
+      "-p",
+    ];
+
+    const child = spawnFn
+      ? spawnFn("claude", cliArgs, {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+      : spawn("claude", cliArgs, {
+          cwd: projectPath,
+          env: { ...process.env, ...env },
+          shell: process.platform === "win32",
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        });
+
+    activeChildren.set(id, child);
+    child.stdin?.write(prompt);
+    child.stdin?.end();
+
+    let stdout = "";
+    child.stdout?.on("data", (chunk) => {
+      const str = chunk.toString();
+      stdout += str;
+      for (const line of str.split(/\r?\n/)) {
+        if (line) appendLog(id, line);
+      }
+    });
+    child.stderr?.on("data", (chunk) => {
+      const str = chunk.toString();
+      for (const line of str.split(/\r?\n/)) {
+        if (line && !line.includes("unrecognized_model") && !line.includes("doesn't recognize the model")) {
+          appendLog(id, `[stderr] ${line}`);
+        }
+      }
+    });
+    child.on("close", (code) => {
+      activeChildren.delete(id);
+      jobs.get(id).result = { ok: code === 0, summary: stdout.trim() };
+      setStatus(id, code === 0 ? "done" : "failed", code ?? 0);
+    });
+    child.on("error", (err) => {
+      activeChildren.delete(id);
+      appendLog(id, `[spawn error] ${err.message}`);
+      setStatus(id, "failed", 1);
+    });
+
+    return { jobId: id, job: jobs.get(id) };
+  }
+
+  function stopJob(id) {
+    const child = activeChildren.get(id);
+    if (!child) return { ok: false, message: "Job não está em execução" };
+    try {
+      child.kill?.();
+      activeChildren.delete(id);
+      appendLog(id, "[cancelado pelo utilizador]");
+      setStatus(id, "failed", -1);
+      return { ok: true, message: "Job cancelado" };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  }
+
   return {
     runSwarm,
     runTests,
     generateContext,
+    bootstrapProject,
     sendChatMessage,
+    stopJob,
     openTerminal,
     getJob,
     listJobs,

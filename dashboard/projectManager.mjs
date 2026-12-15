@@ -356,3 +356,24 @@ export function commitBlackboard(projectPath, message = "chore(swarm): update bl
     output: commitResult.stdout || commitResult.stderr || (commitResult.status === 0 ? "Commit realizado" : "Erro no commit"),
   };
 }
+
+export function commitAll(projectPath, message = "chore(swarm): initial project scaffold, blackboard, and frozen tests") {
+  const resolved = path.resolve(projectPath);
+  if (!fs.existsSync(path.join(resolved, ".git"))) {
+    spawnSync("git", ["init"], { cwd: resolved, encoding: "utf8" });
+  }
+  const addResult = spawnSync("git", ["add", "-A"], { cwd: resolved, encoding: "utf8" });
+  if (addResult.status !== 0) {
+    return { ok: false, committed: false, output: addResult.stderr || addResult.stdout || "Erro no git add" };
+  }
+  const statusResult = spawnSync("git", ["status", "--porcelain"], { cwd: resolved, encoding: "utf8" });
+  if (!statusResult.stdout.trim()) {
+    return { ok: true, committed: false, output: "Sem alterações para commit." };
+  }
+  const commitResult = spawnSync("git", ["commit", "-m", message], { cwd: resolved, encoding: "utf8" });
+  return {
+    ok: commitResult.status === 0,
+    committed: commitResult.status === 0,
+    output: commitResult.stdout || commitResult.stderr || "Commit concluído",
+  };
+}

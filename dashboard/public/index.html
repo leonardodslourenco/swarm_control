@@ -25,6 +25,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-open-wizard" class="btn btn-sm btn-primary" data-tip="Abre o Assistente Guiado: descreve a tua ideia e o Swarm cria o projeto, plano, testes e código automaticamente" data-tip-pos="bottom">✨ Assistente</button>
         <button id="btn-toggle-history" class="btn btn-sm btn-ghost" data-tip="Abre o histórico de conversas deste projeto (Dashboard + sessões CLI do claude-swarm)" data-tip-pos="bottom">🕒 Histórico</button>
         <button id="btn-new-chat" class="btn btn-sm btn-ghost" data-tip="Limpa a conversa atual e inicia uma nova sessão sem context rot (/clear)" data-tip-pos="bottom">+ Novo Chat</button>
         <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" data-tip="Abre/fecha o painel técnico: tarefas DAG, Blackboard (.swarm/), handoffs e logs" data-tip-pos="bottom-left">
@@ -49,8 +50,11 @@
           <div class="hero-icon">◈</div>
           <h1>O que vamos construir hoje?</h1>
           <p class="hero-sub">
-            Seleciona um projeto abaixo (ou cria um novo) e conversa diretamente com o teu Swarm local via OmniRoute.
+            Seleciona um projeto abaixo ou usa o Assistente Guiado para construir um projeto completo sem tocar no terminal.
           </p>
+          <button id="btn-hero-wizard" class="btn btn-primary hero-cta" data-tip="Fluxo guiado sem comandos: 1. Ideia → 2. Plano DAG → 3. Testes & Swarm → 4. Projeto Pronto">
+            ✨ Criar Projeto Guiado (1-Clique)
+          </button>
           <div class="quick-chips">
             <button class="chip" data-quick="/architect " data-tip="Gera SPEC.md, CONTRACTS.md e TASKS.json a partir da tua descrição">🏗️ Gerar .swarm/ (Arquiteto)</button>
             <button class="chip" data-quick="/dry-run" data-tip="Simula a próxima vaga do DAG com 0 tokens (sem chamar modelos)">🔍 Ver DAG (--dry-run)</button>
@@ -200,6 +204,110 @@
           </section>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- Guided 1-Click Project Pipeline Wizard -->
+  <div id="guided-wizard" class="modal-backdrop hidden" role="dialog" aria-label="Assistente Guiado de Projeto">
+    <div class="wizard-card">
+      <div class="wizard-header">
+        <div class="wizard-title-row">
+          <h3>✨ Assistente Guiado — Construir com o Swarm</h3>
+          <button id="btn-close-wizard" class="btn-icon" data-tip="Fechar assistente" data-tip-pos="bottom-left">✕</button>
+        </div>
+        <div class="wizard-stepper">
+          <div class="step-pill active" data-wstep="1"><span>1</span> Ideia</div>
+          <div class="step-sep">›</div>
+          <div class="step-pill" data-wstep="2"><span>2</span> Plano & DAG</div>
+          <div class="step-sep">›</div>
+          <div class="step-pill" data-wstep="3"><span>3</span> Construir</div>
+          <div class="step-sep">›</div>
+          <div class="step-pill" data-wstep="4"><span>4</span> Pronto</div>
+        </div>
+      </div>
+
+      <div class="wizard-body">
+        <!-- Step 1: Idea & Project -->
+        <section class="wizard-step active" data-wpanel="1">
+          <div class="wizard-mode-toggle">
+            <label class="radio-pill">
+              <input type="radio" name="wiz-target" value="new" checked> Criar Novo Projeto
+            </label>
+            <label class="radio-pill">
+              <input type="radio" name="wiz-target" value="current"> Usar Projeto Atual (<span id="wiz-current-name">—</span>)
+            </label>
+          </div>
+
+          <div id="wiz-new-fields" class="wiz-field">
+            <label>Nome do Projeto
+              <input id="wiz-project-name" type="text" placeholder="Ex: GestorTarefas">
+            </label>
+            <span class="wiz-path-preview" id="wiz-path-preview"></span>
+          </div>
+
+          <label class="wiz-field">O que queres construir?
+            <textarea id="wiz-goal" rows="3" placeholder="Ex: Uma app web local de gestão de tarefas com prioridades, filtros e persistência em JSON, com testes unitários."></textarea>
+          </label>
+
+          <div class="form-grid">
+            <label class="wiz-field">Stack Técnica
+              <input id="wiz-stack" type="text" value="Node.js ESM + HTML/CSS/JS (0 dependências)">
+            </label>
+            <label class="wiz-field">Comando de Testes
+              <input id="wiz-test-cmd" type="text" value="npm test">
+            </label>
+          </div>
+
+          <label class="wiz-field">Restrições (opcional)
+            <input id="wiz-constraints" type="text" placeholder="Ex: Apenas localhost 127.0.0.1, interface escura simples">
+          </label>
+
+          <div id="wiz-step1-status" class="wiz-status hidden"></div>
+        </section>
+
+        <!-- Step 2: Review Plan & DAG -->
+        <section class="wizard-step" data-wpanel="2">
+          <p class="wiz-intro">O Arquiteto gerou o plano abaixo. Revê as tarefas e clica para preparar os testes iniciais e lançar o Swarm automaticamente:</p>
+          <div id="wiz-dag-preview" class="wiz-dag-preview"></div>
+          <details class="wiz-details">
+            <summary>Ver / editar ficheiros gerados (.swarm/SPEC.md, CONTRACTS.md, TASKS.json)</summary>
+            <div class="wiz-editors">
+              <label>.swarm/SPEC.md <textarea id="wiz-edit-spec" rows="4"></textarea></label>
+              <label>.swarm/CONTRACTS.md <textarea id="wiz-edit-contracts" rows="5"></textarea></label>
+              <label>.swarm/TASKS.json <textarea id="wiz-edit-tasks" rows="5"></textarea></label>
+            </div>
+          </details>
+        </section>
+
+        <!-- Step 3: Live Swarm Execution -->
+        <section class="wizard-step" data-wpanel="3">
+          <div class="wiz-progress-head">
+            <span id="wiz-stage-label">A preparar testes iniciais e stubs...</span>
+            <span id="wiz-progress-count">0/0</span>
+          </div>
+          <div class="wiz-progress-bar"><div id="wiz-progress-fill" class="wiz-progress-fill" style="width: 5%"></div></div>
+          <div id="wiz-live-tasks" class="wiz-live-tasks"></div>
+          <pre id="wiz-live-logs" class="wiz-logs"></pre>
+        </section>
+
+        <!-- Step 4: Done -->
+        <section class="wizard-step" data-wpanel="4">
+          <div class="wiz-done-box">
+            <div class="wiz-done-icon" id="wiz-done-icon">✅</div>
+            <h4 id="wiz-done-title">Projeto construído pelo Swarm!</h4>
+            <p id="wiz-done-summary" class="hero-sub"></p>
+          </div>
+          <pre id="wiz-final-test-out" class="wiz-logs"></pre>
+        </section>
+      </div>
+
+      <div class="wizard-footer">
+        <button id="btn-wiz-back" class="btn btn-sm btn-ghost hidden">← Voltar</button>
+        <div class="wizard-footer-right">
+          <button id="btn-wiz-stop" class="btn btn-sm btn-ghost hidden" data-tip="Cancela o processo em execução">⏹ Parar</button>
+          <button id="btn-wiz-primary" class="btn btn-sm btn-primary">1. Gerar Arquitetura & Plano →</button>
+        </div>
+      </div>
     </div>
   </div>
 

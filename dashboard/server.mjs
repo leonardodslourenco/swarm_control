@@ -231,6 +231,28 @@ export function createDashboardServer(deps = {}) {
       return;
     }
 
+    if (pathname === "/api/projects/commit-all" && method === "POST") {
+      if (!jsonBody.path) {
+        sendJson(res, 400, { error: "Missing path" });
+        return;
+      }
+      const result = projectManager.commitAll
+        ? projectManager.commitAll(jsonBody.path, jsonBody.message)
+        : projectManager.commitBlackboard(jsonBody.path, jsonBody.message);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (pathname === "/api/actions/bootstrap" && method === "POST") {
+      if (!jsonBody.path) {
+        sendJson(res, 400, { error: "Missing path" });
+        return;
+      }
+      const result = swarmActions.bootstrapProject({ projectPath: jsonBody.path });
+      sendJson(res, 200, result);
+      return;
+    }
+
     // Action routes
     if (pathname === "/api/actions/swarm" && method === "POST") {
       if (!jsonBody.path || !jsonBody.mode) {
@@ -287,18 +309,24 @@ export function createDashboardServer(deps = {}) {
       return;
     }
 
-    // Job by ID and SSE stream
-    const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)(\/stream)?$/);
+    // Job by ID, stop, and SSE stream
+    const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)(\/stream|\/stop)?$/);
     if (jobMatch) {
       const jobId = jobMatch[1];
-      const isStream = jobMatch[2] === "/stream";
+      const suffix = jobMatch[2] || "";
 
-      if (isStream && method === "GET") {
+      if (suffix === "/stop" && method === "POST") {
+        const result = swarmActions.stopJob ? swarmActions.stopJob(jobId) : { ok: false, message: "Not supported" };
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (suffix === "/stream" && method === "GET") {
         handleSseStream(req, res, jobId);
         return;
       }
 
-      if (!isStream && method === "GET") {
+      if (!suffix && method === "GET") {
         const job = swarmActions.getJob(jobId);
         if (!job) {
           sendJson(res, 404, { error: "Job not found" });

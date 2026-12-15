@@ -799,6 +799,313 @@
     }
   }
 
+  // ---------------- Guided 1-Click Project Pipeline Wizard ----------------
+  const wiz = {
+    step: 1,
+    projectPath: "",
+    runningJobId: null,
+    pollTimer: null,
+    busy: false,
+  };
+
+  function setWizardStep(step) {
+    wiz.step = step;
+    document.querySelectorAll(".wizard-step").forEach((el) => {
+      el.classList.toggle("active", Number(el.getAttribute("data-wpanel")) === step);
+    });
+    document.querySelectorAll(".step-pill").forEach((el) => {
+      const n = Number(el.getAttribute("data-wstep"));
+      el.classList.toggle("active", n === step);
+      el.classList.toggle("done", n < step);
+    });
+
+    const backBtn = $("btn-wiz-back");
+    const stopBtn = $("btn-wiz-stop");
+    const primaryBtn = $("btn-wiz-primary");
+
+    backBtn.classList.toggle("hidden", step !== 2 || wiz.busy);
+    stopBtn.classList.toggle("hidden", !wiz.runningJobId);
+
+    if (step === 1) primaryBtn.textContent = "1. Gerar Arquitetura & Plano →";
+    else if (step === 2) primaryBtn.textContent = "🚀 Aprovar, Criar Testes & Construir Tudo";
+    else if (step === 3) primaryBtn.textContent = "A construir...";
+    else if (step === 4) primaryBtn.textContent = "💬 Abrir Projeto no Chat";
+
+    primaryBtn.disabled = wiz.busy || step === 3;
+  }
+
+  function updateWizardPathPreview() {
+    const name = ($("wiz-project-name").value || "").trim().replace(/[<>:"/\\|?*]/g, "");
+    const base = state.baseDir || "C:\\Users\\OnWings\\Desktop\\28842\\Projetos";
+    $("wiz-path-preview").textContent = name ? `Pasta: ${base}\\${name}` : `Pasta base: ${base}`;
+  }
+
+  function openGuidedWizard() {
+    wiz.busy = false;
+    wiz.runningJobId = null;
+    $("wiz-current-name").textContent = state.activeProject ? state.activeProject.name : "nenhum";
+    $("wiz-step1-status").classList.add("hidden");
+    $("wiz-live-logs").textContent = "";
+    updateWizardPathPreview();
+    setWizardStep(1);
+    $("guided-wizard").classList.remove("hidden");
+    $("wiz-project-name").focus();
+  }
+
+  function closeGuidedWizard() {
+    if (wiz.pollTimer) {
+      clearInterval(wiz.pollTimer);
+      wiz.pollTimer = null;
+    }
+    $("guided-wizard").classList.add("hidden");
+  }
+
+  function appendWizLog(line) {
+    const el = $("wiz-live-logs");
+    el.textContent += (el.textContent ? "\n" : "") + line;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function waitJobDone(jobId, onLog) {
+    return new Promise((resolve) => {
+      wiz.runningJobId = jobId;
+      $("btn-wiz-stop").classList.remove("hidden");
+      streamJob(jobId, (ev, data) => {
+        if (ev === "log" && onLog) onLog(data);
+        if (ev === "status" && (data.status === "done" || data.status === "failed")) {
+          wiz.runningJobId = null;
+          $("btn-wiz-stop").classList.add("hidden");
+          resolve(data);
+        }
+      });
+    });
+  }
+
+  async function runWizardStep1() {
+    const targetMode = document.querySelector('input[name="wiz-target"]:checked')?.value || "new";
+    const goal = $("wiz-goal").value.trim();
+    if (!goal) {
+      alert("Descreve primeiro o que queres construir.");
+      return;
+    }
+
+    let projectPath = "";
+    if (targetMode === "new") {
+      const name = $("wiz-project-name").value.trim().replace(/[<>:"/\\|?*]/g, "");
+      if (!name) {
+        alert("Indica um nome para o novo projeto.");
+        return;
+      }
+      const base = state.baseDir || "C:\\Users\\OnWings\\Desktop\\28842\\Projetos";
+      projectPath = `${base}\\${name}`;
+    } else {
+      if (!state.activeProject) {
+        alert("Não há projeto atual selecionado.");
+        return;
+      }
+      projectPath = state.activeProject.path;
+    }
+
+    wiz.busy = true;
+    wiz.projectPath = projectPath;
+    const statusBox = $("wiz-step1-status");
+    statusBox.classList.remove("hidden");
+    $("btn-wiz-primary").disabled = true;
+
+    try {
+      // 1. Ensure OmniRoute is running
+      statusBox.textContent = "A verificar OmniRoute (127.0.0.1:20128)...";
+      const omni = await api("/api/omniroute/status");
+      if (!omni.running) {
+        statusBox.textContent = "OmniRoute estava parado — a arrancar automaticamente...";
+        await api("/api/omniroute/start", { method: "POST", body: "{}" });
+        await new Promise((r) => setTimeout(r, 3500));
+        await refreshOmniRoute();
+      }
+
+      // 2. Create & scaffold project if new
+      if (targetMode === "new") {
+        statusBox.textContent = `A criar pasta e copiar template Swarm em ${projectPath}...`;
+        const created = await api("/api/projects/create", {
+          method: "POST",
+          body: JSON.stringify({ targetDir: projectPath, initGit: true }),
+        });
+        if (!created.ok) throw new Error(created.error || "Falha ao criar projeto");
+        await loadProjects();
+        const found = state.projects.find((p) => p.path.toLowerCase() === projectPath.toLowerCase());
+        if (found) await selectProject(found);
+      }
+
+      // 3. Call Architect to generate SPEC, CONTRACTS, TASKS
+      statusBox.textContent = "Arquiteto a desenhar SPEC.md, CONTRACTS.md e o grafo de tarefas (TASKS.json)...";
+      const gen = await api("/api/actions/generate-context", {
+        method: "POST",
+        body: JSON.stringify({
+          path: projectPath,
+          goal,
+          stack: $("wiz-stack").value.trim(),
+          constraints: $("wiz-constraints").value.trim(),
+          testCmd: $("wiz-test-cmd").value.trim() || "npm test",
+        }),
+      });
+
+      const done = await waitJobDone(gen.jobId);
+      if (done.status !== "done" || !done.result?.ok) {
+        throw new Error(done.result?.error || "O Arquiteto não conseguiu gerar um plano válido.");
+      }
+
+      $("wiz-edit-spec").value = done.result.spec || "";
+      $("wiz-edit-contracts").value = done.result.contracts || "";
+      $("wiz-edit-tasks").value = done.result.tasksJson || "";
+
+      const tasks = done.result.tasks || [];
+      $("wiz-dag-preview").innerHTML = tasks
+        .map(
+          (t) => `
+          <div class="task-card">
+            <div class="task-head">
+              <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
+              <span class="badge pending">${(t.depends_on || []).length ? "dep: " + escapeHtml(t.depends_on.join(", ")) : "Vaga 1"}</span>
+            </div>
+            <div class="task-meta">
+              files: ${escapeHtml((t.allowed_files || []).join(", "))}<br>
+              verify: ${escapeHtml(t.verify_cmd || "")}
+            </div>
+          </div>
+        `
+        )
+        .join("");
+
+      wiz.busy = false;
+      setWizardStep(2);
+    } catch (err) {
+      wiz.busy = false;
+      statusBox.textContent = `Erro: ${err.message}`;
+      $("btn-wiz-primary").disabled = false;
+    }
+  }
+
+  async function runWizardStep2And3() {
+    wiz.busy = true;
+    setWizardStep(3);
+    $("wiz-live-logs").textContent = "";
+    $("wiz-progress-fill").style.width = "10%";
+
+    try {
+      // 1. Save Blackboard files
+      $("wiz-stage-label").textContent = "A gravar .swarm/SPEC.md, CONTRACTS.md e TASKS.json...";
+      const saveRes = await api("/api/blackboard", {
+        method: "PUT",
+        body: JSON.stringify({
+          path: wiz.projectPath,
+          spec: $("wiz-edit-spec").value,
+          contracts: $("wiz-edit-contracts").value,
+          tasksJson: $("wiz-edit-tasks").value,
+        }),
+      });
+      if (!saveRes.ok) throw new Error(saveRes.error || "TASKS.json inválido");
+      appendWizLog("✔ Blackboard gravado em .swarm/");
+
+      // 2. Bootstrap package.json + stubs + frozen tests
+      $("wiz-stage-label").textContent = "A criar package.json, stubs e testes determinísticos...";
+      $("wiz-progress-fill").style.width = "22%";
+      const boot = await api("/api/actions/bootstrap", {
+        method: "POST",
+        body: JSON.stringify({ path: wiz.projectPath }),
+      });
+      const bootDone = await waitJobDone(boot.jobId, appendWizLog);
+      if (bootDone.status !== "done") {
+        throw new Error("Falha ao criar testes/stubs iniciais. Consulta os logs acima.");
+      }
+
+      // 3. Commit all initial files so swarm-run.mjs has clean git status
+      $("wiz-stage-label").textContent = "A fazer commit inicial (Blackboard + testes congelados)...";
+      $("wiz-progress-fill").style.width = "32%";
+      const commitRes = await api("/api/projects/commit-all", {
+        method: "POST",
+        body: JSON.stringify({ path: wiz.projectPath }),
+      });
+      appendWizLog(`✔ Git commit: ${commitRes.output || "OK"}`);
+
+      // 4. Launch Swarm --all and poll task progress live
+      $("wiz-stage-label").textContent = "Swarm a construir tarefas em paralelo (Executores + Critic)...";
+      const refreshLiveTasks = async () => {
+        try {
+          const bb = await api(`/api/blackboard?path=${encodeURIComponent(wiz.projectPath)}`);
+          const tasks = bb.tasks || [];
+          const doneCount = tasks.filter((t) => t.status === "done").length;
+          $("wiz-progress-count").textContent = `${doneCount}/${tasks.length}`;
+          const pct = tasks.length ? Math.round(35 + (doneCount / tasks.length) * 60) : 50;
+          $("wiz-progress-fill").style.width = `${pct}%`;
+          $("wiz-live-tasks").innerHTML = tasks
+            .map(
+              (t) => `
+              <div class="task-card">
+                <div class="task-head">
+                  <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
+                  <span class="badge ${escapeHtml(t.status || "pending")}">${escapeHtml(t.status || "pending")}</span>
+                </div>
+              </div>
+            `
+            )
+            .join("");
+        } catch {
+          // ignore poll errors
+        }
+      };
+      await refreshLiveTasks();
+      wiz.pollTimer = setInterval(refreshLiveTasks, 4000);
+
+      const swarm = await api("/api/actions/swarm", {
+        method: "POST",
+        body: JSON.stringify({ path: wiz.projectPath, mode: "all" }),
+      });
+      await waitJobDone(swarm.jobId, appendWizLog);
+      clearInterval(wiz.pollTimer);
+      wiz.pollTimer = null;
+      await refreshLiveTasks();
+      await loadBlackboard();
+
+      // 5. Final npm test verification
+      $("wiz-stage-label").textContent = "A correr suíte final de testes...";
+      const testLines = [];
+      const testRun = await api("/api/actions/tests", {
+        method: "POST",
+        body: JSON.stringify({ path: wiz.projectPath }),
+      });
+      const testDone = await waitJobDone(testRun.jobId, (l) => {
+        testLines.push(l);
+        appendWizLog(l);
+      });
+
+      $("wiz-progress-fill").style.width = "100%";
+      const bbFinal = await api(`/api/blackboard?path=${encodeURIComponent(wiz.projectPath)}`);
+      const tasksFinal = bbFinal.tasks || [];
+      const doneFinal = tasksFinal.filter((t) => t.status === "done").length;
+      const blockedFinal = tasksFinal.filter((t) => t.status === "blocked").length;
+
+      $("wiz-done-icon").textContent = blockedFinal === 0 && testDone.status === "done" ? "✅" : "⚠️";
+      $("wiz-done-title").textContent =
+        blockedFinal === 0 && testDone.status === "done"
+          ? "Projeto construído e validado pelo Swarm!"
+          : "Swarm terminou com alertas";
+      $("wiz-done-summary").textContent = `${doneFinal}/${tasksFinal.length} tarefas concluídas · ${blockedFinal} bloqueadas · Testes finais: ${testDone.status === "done" ? "PASS" : "VERIFICAR"}`;
+      $("wiz-final-test-out").textContent = testLines.slice(-30).join("\n") || "(Sem saída de testes)";
+
+      wiz.busy = false;
+      setWizardStep(4);
+    } catch (err) {
+      if (wiz.pollTimer) {
+        clearInterval(wiz.pollTimer);
+        wiz.pollTimer = null;
+      }
+      wiz.busy = false;
+      appendWizLog(`[ERRO] ${err.message}`);
+      $("wiz-stage-label").textContent = `Erro: ${err.message}`;
+      $("btn-wiz-back").classList.remove("hidden");
+    }
+  }
+
   // ---------------- Event Wiring ----------------
   function wireEvents() {
     $("btn-omni-start").addEventListener("click", async () => {
@@ -849,6 +1156,33 @@
           $("chat-input").focus();
         }
       });
+    });
+
+    // Guided Wizard wiring
+    $("btn-open-wizard").addEventListener("click", openGuidedWizard);
+    $("btn-hero-wizard").addEventListener("click", openGuidedWizard);
+    $("btn-close-wizard").addEventListener("click", closeGuidedWizard);
+    $("wiz-project-name").addEventListener("input", updateWizardPathPreview);
+    document.querySelectorAll('input[name="wiz-target"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        const isNew = document.querySelector('input[name="wiz-target"]:checked')?.value === "new";
+        $("wiz-new-fields").classList.toggle("hidden", !isNew);
+      });
+    });
+    $("btn-wiz-back").addEventListener("click", () => {
+      if (!wiz.busy) setWizardStep(wiz.step === 3 ? 2 : 1);
+    });
+    $("btn-wiz-stop").addEventListener("click", async () => {
+      if (!wiz.runningJobId) return;
+      await api(`/api/jobs/${encodeURIComponent(wiz.runningJobId)}/stop`, { method: "POST", body: "{}" });
+    });
+    $("btn-wiz-primary").addEventListener("click", () => {
+      if (wiz.step === 1) runWizardStep1();
+      else if (wiz.step === 2) runWizardStep2And3();
+      else if (wiz.step === 4) {
+        closeGuidedWizard();
+        $("chat-input").focus();
+      }
     });
 
     // History sidebar toggle
