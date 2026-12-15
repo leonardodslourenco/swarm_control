@@ -58,7 +58,7 @@
       "id": "D-05",
       "title": "Implementar interface web da Dashboard em dashboard/public/*",
       "description": "Implementar dashboard/public/index.html, dashboard/public/styles.css e dashboard/public/app.js seguindo rigorosamente a secção 5 de .swarm/CONTRACTS.md (tema escuro, zero CDNs externos, todos os IDs obrigatórios e integração com a API REST/SSE).",
-      "status": "pending",
+      "status": "done",
       "depends_on": [
         "D-01",
         "D-02",
@@ -70,8 +70,7 @@
         "dashboard/public/app.js"
       ],
       "verify_cmd": "node --test tests/dashboard/frontend.test.mjs",
-      "attempts": 1,
-      "last_feedback": "Crítico rejeitou:\n<system-reminder>\nYou are a Claude agent, built on Anthropic's Claude Agent SDK.\nÉs o sub-agente **Crítico** (Portão 2 — revisão cruzada independente). Operas num modelo/fornecedor diferente do Executor para detetar falhas, desvios de contrato e violações de escopo.\n\n## Regras Obrigatórias\n\n1. **Modo Estritamente Só Leitura:**\n   - **Nunca** cries, modifiques ou apagues ficheiros.\n   - Usa a ferramenta `Bash` exclusivamente para comandos de inspeção Git só leitura: `git diff`, `git status`, `git show`, `git log` (nunca `git commit`, `git checkout`, `git merge`, `rm`, redirecionamentos `>`, etc.).\n2. **Auditoria de Conformidade:** Compara o diff da branch da tarefa (`git diff <base>...<branch>` e `git diff --name-only <base>...<branch>`) contra:\n   - `.swarm/SPEC.md` (requisitos funcionais "
+      "attempts": 1
     }
   ]
 }
