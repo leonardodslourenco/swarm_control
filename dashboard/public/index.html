@@ -16,17 +16,17 @@
           <span class="brand-name">Swarm Control</span>
         </div>
         <div class="omni-bar">
-          <span id="omniroute-status" class="status-pill offline">● OmniRoute: a verificar...</span>
-          <button id="btn-omni-start" class="btn btn-sm btn-primary" title="Arrancar OmniRoute em 127.0.0.1:20128">Arrancar</button>
-          <button id="btn-omni-stop" class="btn btn-sm btn-ghost" title="Parar OmniRoute">Parar</button>
-          <a href="http://127.0.0.1:20128" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">OmniRoute ↗</a>
+          <span id="omniroute-status" class="status-pill offline" data-tip="Estado do gateway local OmniRoute em 127.0.0.1:20128" data-tip-pos="bottom">● OmniRoute: a verificar...</span>
+          <button id="btn-omni-start" class="btn btn-sm btn-primary" data-tip="Arranca o servidor local OmniRoute em background (127.0.0.1:20128)" data-tip-pos="bottom">Arrancar</button>
+          <button id="btn-omni-stop" class="btn btn-sm btn-ghost" data-tip="Para o servidor local OmniRoute" data-tip-pos="bottom">Parar</button>
+          <a href="http://127.0.0.1:20128" target="_blank" rel="noopener" class="btn btn-sm btn-ghost" data-tip="Abre o painel web do OmniRoute (fornecedores, combos e estatísticas)" data-tip-pos="bottom">OmniRoute ↗</a>
           <div id="omniroute-combos" class="combos-inline"></div>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button id="btn-new-chat" class="btn btn-sm btn-ghost" title="Limpar contexto do chat (/clear)">+ Novo Chat</button>
-        <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" title="Abrir Painel Swarm (DAG, Blackboard, Handoffs)">
+        <button id="btn-new-chat" class="btn btn-sm btn-ghost" data-tip="Limpa a conversa atual e inicia uma nova sessão sem context rot (/clear)" data-tip-pos="bottom">+ Novo Chat</button>
+        <button id="btn-toggle-drawer" class="btn btn-sm btn-outline" data-tip="Abre/fecha o painel técnico: tarefas DAG, Blackboard (.swarm/), handoffs e logs" data-tip-pos="bottom-left">
           Painel Swarm <span id="drawer-task-badge" class="pill-count">0/0</span>
         </button>
       </div>
@@ -43,11 +43,11 @@
             Seleciona um projeto abaixo (ou cria um novo) e conversa diretamente com o teu Swarm local via OmniRoute.
           </p>
           <div class="quick-chips">
-            <button class="chip" data-quick="/architect ">🏗️ Gerar .swarm/ (Arquiteto)</button>
-            <button class="chip" data-quick="/dry-run">🔍 Ver DAG (--dry-run)</button>
-            <button class="chip" data-quick="/wave">🐝 Correr 1 Vaga (--wave)</button>
-            <button class="chip" data-quick="/all">🚀 Correr Tudo (--all)</button>
-            <button class="chip" data-quick="/test">✅ Correr Testes</button>
+            <button class="chip" data-quick="/architect " data-tip="Gera SPEC.md, CONTRACTS.md e TASKS.json a partir da tua descrição">🏗️ Gerar .swarm/ (Arquiteto)</button>
+            <button class="chip" data-quick="/dry-run" data-tip="Simula a próxima vaga do DAG com 0 tokens (sem chamar modelos)">🔍 Ver DAG (--dry-run)</button>
+            <button class="chip" data-quick="/wave" data-tip="Corre a próxima vaga paralela (até 3 agentes isolados + revisão do critic)">🐝 Correr 1 Vaga (--wave)</button>
+            <button class="chip" data-quick="/all" data-tip="Executa todas as vagas pendentes automaticamente até concluir ou bloquear">🚀 Correr Tudo (--all)</button>
+            <button class="chip" data-quick="/test" data-tip="Executa a suíte de testes (npm test) no projeto selecionado">✅ Correr Testes</button>
           </div>
         </section>
 
@@ -64,10 +64,10 @@
             </div>
             <div id="project-list" class="popover-list"></div>
             <div class="popover-divider"></div>
-            <button id="btn-create-project" class="popover-action">
+            <button id="btn-create-project" class="popover-action" data-tip="Cria pasta nova, copia o template completo do Swarm e inicializa Git">
               <span>📁+</span> New Project (Scaffold Swarm)
             </button>
-            <button id="btn-register-project" class="popover-action">
+            <button id="btn-register-project" class="popover-action" data-tip="Adiciona uma pasta já existente no teu computador à lista de projetos">
               <span>📂</span> Abrir Pasta Existente...
             </button>
           </div>
@@ -75,14 +75,14 @@
           <div class="composer-card">
             <!-- Top Pills Row (just like Antigravity) -->
             <div class="composer-top">
-              <span class="context-pill static">💻 Localhost</span>
-              <button id="btn-project-picker" class="context-pill picker" type="button">
+              <span class="context-pill static" data-tip="Execução 100% local em 127.0.0.1 (sem expor portas à internet)">💻 Localhost</span>
+              <button id="btn-project-picker" class="context-pill picker" type="button" data-tip="Selecionar projeto ativo, pesquisar pastas ou criar um novo projeto">
                 <span>📁</span>
                 <span id="active-project-name">Selecionar Projeto</span>
                 <span class="caret">▾</span>
               </button>
-              <span id="active-project-branch" class="context-pill branch hidden">⎇ main</span>
-              <span id="chat-session-pill" class="context-pill session hidden" title="Sessão ativa (mantém contexto entre mensagens)">● Sessão ativa</span>
+              <span id="active-project-branch" class="context-pill branch hidden" data-tip="Branch Git atual do projeto selecionado">⎇ main</span>
+              <span id="chat-session-pill" class="context-pill session hidden" data-tip="Sessão contínua ativa (--resume): mantém memória entre mensagens">● Sessão ativa</span>
             </div>
 
             <!-- Input Area -->
@@ -96,16 +96,20 @@
             <!-- Bottom Controls Row -->
             <div class="composer-bottom">
               <div class="composer-selectors">
-                <select id="chat-mode-select" class="mini-select" title="Modo de envio">
-                  <option value="chat">⚡ Chat (Fast Lane)</option>
-                  <option value="architect">🏗️ Arquiteto (Gerar .swarm/)</option>
-                </select>
-                <select id="chat-model-select" class="mini-select" title="Combo OmniRoute">
-                  <option value="sonnet">✦ swarm-exec (Executores)</option>
-                  <option value="haiku">⚡ swarm-critic (Rápido)</option>
-                </select>
+                <span class="tip-wrap" data-tip="Chat: conversa direta no projeto | Arquiteto: gera os ficheiros .swarm/">
+                  <select id="chat-mode-select" class="mini-select">
+                    <option value="chat">⚡ Chat (Fast Lane)</option>
+                    <option value="architect">🏗️ Arquiteto (Gerar .swarm/)</option>
+                  </select>
+                </span>
+                <span class="tip-wrap" data-tip="Combo do OmniRoute: swarm-exec (código completo) ou swarm-critic (respostas rápidas)">
+                  <select id="chat-model-select" class="mini-select">
+                    <option value="sonnet">✦ swarm-exec (Executores)</option>
+                    <option value="haiku">⚡ swarm-critic (Rápido)</option>
+                  </select>
+                </span>
               </div>
-              <button id="btn-send-chat" class="send-btn" title="Enviar (Enter)">
+              <button id="btn-send-chat" class="send-btn" data-tip="Enviar mensagem (Enter para enviar, Shift+Enter para nova linha)" data-tip-pos="top-left">
                 <span id="send-btn-icon">↑</span>
               </button>
             </div>
@@ -129,11 +133,11 @@
           <!-- Tab 1: DAG Tasks & Actions -->
           <section class="tab-panel active" data-panel="tasks">
             <div class="action-row">
-              <button id="btn-dry-run" class="btn btn-sm btn-ghost">Dry-Run</button>
-              <button id="btn-run-wave" class="btn btn-sm btn-primary">1 Vaga</button>
-              <button id="btn-run-all" class="btn btn-sm btn-primary">Correr Tudo</button>
-              <button id="btn-run-tests" class="btn btn-sm btn-ghost">Testes</button>
-              <button id="btn-open-terminal" class="btn btn-sm btn-ghost">Terminal</button>
+              <button id="btn-dry-run" class="btn btn-sm btn-ghost" data-tip="Valida o DAG e mostra a próxima vaga sem gastar tokens" data-tip-pos="bottom">Dry-Run</button>
+              <button id="btn-run-wave" class="btn btn-sm btn-primary" data-tip="Executa a próxima vaga paralela (até 3 agentes + critic)" data-tip-pos="bottom">1 Vaga</button>
+              <button id="btn-run-all" class="btn btn-sm btn-primary" data-tip="Executa todas as vagas pendentes até concluir" data-tip-pos="bottom">Correr Tudo</button>
+              <button id="btn-run-tests" class="btn btn-sm btn-ghost" data-tip="Corre npm test no projeto selecionado" data-tip-pos="bottom">Testes</button>
+              <button id="btn-open-terminal" class="btn btn-sm btn-ghost" data-tip="Abre uma janela PowerShell na pasta do projeto" data-tip-pos="bottom-left">Terminal</button>
             </div>
             <div id="tasks-container" class="tasks-list"></div>
           </section>
@@ -156,13 +160,13 @@
               <label>Restrições
                 <input id="arch-constraints" type="text" placeholder="Localhost apenas, sem segredos...">
               </label>
-              <button id="btn-generate-context" type="submit" class="btn btn-sm btn-primary">Gerar Contexto (.swarm/)</button>
+              <button id="btn-generate-context" type="submit" class="btn btn-sm btn-primary" data-tip="Chama o Arquiteto para gerar SPEC.md, CONTRACTS.md e TASKS.json">Gerar Contexto (.swarm/)</button>
             </form>
 
             <div class="bb-editors">
               <div class="bb-actions">
-                <button id="btn-save-blackboard" class="btn btn-sm btn-ghost">Guardar Ficheiros</button>
-                <button id="btn-commit-blackboard" class="btn btn-sm btn-primary">Commit Contexto</button>
+                <button id="btn-save-blackboard" class="btn btn-sm btn-ghost" data-tip="Grava os 3 ficheiros editados em .swarm/ (valida o JSON)">Guardar Ficheiros</button>
+                <button id="btn-commit-blackboard" class="btn btn-sm btn-primary" data-tip="Faz git add + git commit aos ficheiros de .swarm/ no projeto">Commit Contexto</button>
               </div>
               <label>.swarm/SPEC.md
                 <textarea id="editor-spec" rows="5"></textarea>
