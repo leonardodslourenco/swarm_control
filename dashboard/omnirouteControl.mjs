@@ -53,6 +53,22 @@ export async function getOmniRouteStatus(options = {}) {
   };
 }
 
+function findOmniRouteBin() {
+  const candidates = [];
+  if (process.env.APPDATA) {
+    candidates.push(
+      path.join(process.env.APPDATA, "npm", "node_modules", "omniroute", "bin", "omniroute.mjs")
+    );
+  }
+  candidates.push(
+    path.join(os.homedir(), "AppData", "Roaming", "npm", "node_modules", "omniroute", "bin", "omniroute.mjs")
+  );
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 export async function startOmniRoute(options = {}) {
   const {
     scriptPath = path.join(os.homedir(), "tools", "start-omniroute.ps1"),
@@ -67,31 +83,70 @@ export async function startOmniRoute(options = {}) {
     return {
       ok: true,
       alreadyRunning: true,
-      message: "OmniRoute já está a correr",
-    };
-  }
-
-  if (!spawnFn && !fs.existsSync(scriptPath)) {
-    return {
-      ok: false,
-      alreadyRunning: false,
-      message: `Script de arranque não encontrado: ${scriptPath}`,
+      message: "OmniRoute ja esta a correr",
     };
   }
 
   if (spawnFn) {
     const child = spawnFn();
     child.unref?.();
-  } else {
-    const child = spawn("powershell.exe", [
+    return {
+      ok: true,
+      alreadyRunning: false,
+      message: "OmniRoute iniciado",
+    };
+  }
+
+  const omniBin = findOmniRouteBin();
+  if (omniBin) {
+    const dataDir = path.join(os.homedir(), "tools", "omniroute", "data");
+    const env = {
+      ...process.env,
+      DATA_DIR: dataDir,
+      HOST: OMNIROUTE_HOST,
+      HOSTNAME: OMNIROUTE_HOST,
+      OMNIROUTE_SERVER_HOST: OMNIROUTE_HOST,
+      API_HOST: OMNIROUTE_HOST,
+      LIVE_WS_HOST: OMNIROUTE_HOST,
+      PORT: String(port),
+      REQUIRE_API_KEY: "true",
+    };
+    const child = spawn(
+      process.execPath,
+      [omniBin, "serve", "--port", String(port), "--no-open", "--no-tray"],
+      { detached: true, stdio: "ignore", windowsHide: true, env }
+    );
+    child.unref?.();
+    return {
+      ok: true,
+      alreadyRunning: false,
+      message: "OmniRoute iniciado",
+    };
+  }
+
+  if (!fs.existsSync(scriptPath)) {
+    return {
+      ok: false,
+      alreadyRunning: false,
+      message: `Script de arranque nao encontrado: ${scriptPath}`,
+    };
+  }
+
+  const child = spawn(
+    "powershell.exe",
+    [
       "-NoProfile",
+      "-NonInteractive",
+      "-InputFormat",
+      "None",
       "-ExecutionPolicy",
       "Bypass",
       "-File",
       scriptPath,
-    ], { detached: true, stdio: "ignore", windowsHide: true });
-    child.unref?.();
-  }
+    ],
+    { detached: true, stdio: "ignore", windowsHide: true }
+  );
+  child.unref?.();
 
   return {
     ok: true,

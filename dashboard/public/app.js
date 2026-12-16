@@ -1156,12 +1156,45 @@
   // ---------------- Event Wiring ----------------
   function wireEvents() {
     $("btn-omni-start").addEventListener("click", async () => {
-      await api("/api/omniroute/start", { method: "POST", body: "{}" });
-      setTimeout(refreshOmniRoute, 2000);
+      const btn = $("btn-omni-start");
+      const badge = $("omniroute-status");
+      btn.disabled = true;
+      badge.textContent = "A arrancar OmniRoute...";
+      badge.className = "status-pill offline";
+      try {
+        const res = await api("/api/omniroute/start", { method: "POST", body: "{}" });
+        if (!res.ok) {
+          badge.textContent = res.message || "Falha ao arrancar";
+          return;
+        }
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const st = await api("/api/omniroute/status").catch(() => null);
+          if (st?.running) {
+            await refreshOmniRoute();
+            await refreshActivity();
+            return;
+          }
+        }
+        await refreshOmniRoute();
+      } catch (err) {
+        badge.textContent = "OmniRoute Erro";
+        appendLogLine(`[erro] Arrancar OmniRoute: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
     });
     $("btn-omni-stop").addEventListener("click", async () => {
-      await api("/api/omniroute/stop", { method: "POST", body: "{}" });
-      setTimeout(refreshOmniRoute, 1000);
+      const btn = $("btn-omni-stop");
+      btn.disabled = true;
+      try {
+        await api("/api/omniroute/stop", { method: "POST", body: "{}" });
+        setTimeout(refreshOmniRoute, 1000);
+      } catch (err) {
+        appendLogLine(`[erro] Parar OmniRoute: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     $("btn-project-picker").addEventListener("click", (e) => {
