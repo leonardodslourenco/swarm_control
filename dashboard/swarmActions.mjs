@@ -269,12 +269,12 @@ export function createActionRunner(options = {}) {
     };
 
     const child = spawnFn
-      ? spawnFn("claude", ["--model", "sonnet", "--max-turns", "3", "-p"], {
+      ? spawnFn("claude", ["--model", "sonnet", "--permission-mode", "bypassPermissions", "--max-turns", "15", "-p"], {
           cwd: projectPath,
           env: { ...process.env, ...env },
           stdio: ["pipe", "pipe", "pipe"],
         })
-      : spawn("claude", ["--model", "sonnet", "--max-turns", "3", "-p"], {
+      : spawn("claude", ["--model", "sonnet", "--permission-mode", "bypassPermissions", "--max-turns", "15", "-p"], {
           cwd: projectPath,
           env: { ...process.env, ...env },
           shell: process.platform === "win32",
