@@ -120,6 +120,14 @@ export function createDashboardServer(deps = {}) {
       return;
     }
 
+    if (pathname === "/api/omniroute/usage" && method === "GET") {
+      const result = omnirouteControl.getUsageSummary
+        ? await omnirouteControl.getUsageSummary()
+        : { ok: false, activeCount: 0, activeRequests: [] };
+      sendJson(res, 200, result);
+      return;
+    }
+
     // Project routes
     if (pathname === "/api/projects" && method === "GET") {
       const projects = projectManager.listRegisteredProjects();

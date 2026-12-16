@@ -196,3 +196,49 @@ export async function listCombos(options = {}) {
     return { ok: false, combos: [], error: err.message };
   }
 }
+
+export async function getUsageSummary(options = {}) {
+  const {
+    tokenPath = path.join(os.homedir(), ".config", "omniroute", "token"),
+    fetchFn = globalThis.fetch,
+    baseUrl = OMNIROUTE_URL,
+  } = options;
+
+  let token = "";
+  try {
+    token = fs.readFileSync(tokenPath, "utf8").trim();
+  } catch {
+    return { ok: false, activeCount: 0, activeRequests: [], error: "Token não encontrado" };
+  }
+  if (!token) return { ok: false, activeCount: 0, activeRequests: [], error: "Token vazio" };
+
+  try {
+    const response = await fetchFn(`${baseUrl}/api/usage/history`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      return { ok: false, activeCount: 0, activeRequests: [], error: `HTTP ${response.status}` };
+    }
+    const u = await response.json();
+    const activeRequests = Array.isArray(u.activeRequests)
+      ? u.activeRequests.map((a) => ({
+          model: a.model || "",
+          provider: a.provider || "",
+          count: a.count || 1,
+        }))
+      : [];
+    const activeCount = activeRequests.reduce((sum, a) => sum + (a.count || 1), 0);
+    return {
+      ok: true,
+      activeCount,
+      activeRequests,
+      totalRequests: u.totalRequests || 0,
+      totalPromptTokens: u.totalPromptTokens || 0,
+      totalCompletionTokens: u.totalCompletionTokens || 0,
+      totalCachedInputTokens: u.totalCachedInputTokens || 0,
+      totalCost: typeof u.totalCost === "number" ? u.totalCost : 0,
+    };
+  } catch (err) {
+    return { ok: false, activeCount: 0, activeRequests: [], error: err.message };
+  }
+}

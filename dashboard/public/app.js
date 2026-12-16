@@ -1340,10 +1340,45 @@
     window.addEventListener("scroll", hide, true);
   }
 
+  async function refreshActivity() {
+    const el = $("omniroute-activity");
+    if (!el) return;
+    try {
+      const u = await api("/api/omniroute/usage");
+      if (!u.ok) {
+        el.className = "activity-pill idle";
+        el.textContent = "📊 Sem dados";
+        return;
+      }
+      const totalTokM = ((u.totalPromptTokens + u.totalCompletionTokens) / 1_000_000).toFixed(2);
+      const costStr = `$${(u.totalCost || 0).toFixed(2)}`;
+      if (u.activeCount > 0) {
+        const models = (u.activeRequests || []).map((a) => `${a.model} (${a.count})`).join(", ");
+        el.className = "activity-pill working";
+        el.textContent = `⚡ ${u.activeCount} agente(s) a trabalhar...`;
+        el.setAttribute(
+          "data-tip",
+          `Ativo agora: ${models} | Total: ${u.totalRequests} pedidos · ${totalTokM}M tokens · ${costStr}`
+        );
+      } else {
+        el.className = "activity-pill idle";
+        el.textContent = `📊 ${u.totalRequests} req · ${costStr}`;
+        el.setAttribute(
+          "data-tip",
+          `Nenhum agente ativo agora | Total: ${u.totalRequests} pedidos · ${totalTokM}M tokens · Cache: ${(u.totalCachedInputTokens / 1_000_000).toFixed(2)}M · Custo est.: ${costStr}`
+        );
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
   // Boot
   initTooltips();
   wireEvents();
   refreshOmniRoute();
+  refreshActivity();
   loadProjects();
   setInterval(refreshOmniRoute, 10000);
+  setInterval(refreshActivity, 4000);
 })();

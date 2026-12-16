@@ -249,7 +249,7 @@ function buildCriticPrompt(task, diffText, handoffText) {
   ].join("\n");
 }
 
-function runClaudeHeadless({ cliArgs, prompt, cwd, env }) {
+function runClaudeHeadless({ cliArgs, prompt, cwd, env, label = "", streamJson = false }) {
   return new Promise((resolve) => {
     const child = spawn("claude", cliArgs, {
       cwd,
@@ -260,9 +260,45 @@ function runClaudeHeadless({ cliArgs, prompt, cwd, env }) {
 
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d.toString()));
+    let ndjsonBuf = "";
+    const started = Date.now();
+    const heartbeat = label
+      ? setInterval(() => {
+          const secs = Math.round((Date.now() - started) / 1000);
+          console.log(`[${label}] ⏳ a trabalhar... (${secs}s)`);
+        }, 20_000)
+      : null;
+
+    child.stdout.on("data", (d) => {
+      const str = d.toString();
+      stdout += str;
+      if (streamJson && label) {
+        ndjsonBuf += str;
+        const lines = ndjsonBuf.split(/\r?\n/);
+        ndjsonBuf = lines.pop() || "";
+        for (const l of lines) {
+          const t = l.trim();
+          if (!t) continue;
+          try {
+            const ev = JSON.parse(t);
+            if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+              for (const b of ev.message.content) {
+                if (b.type === "tool_use" && b.name) {
+                  const target = b.input?.file_path || b.input?.path || b.input?.command || "";
+                  const shortTarget = target ? ` (${String(target).slice(0, 60)})` : "";
+                  console.log(`[${label}] ⚙ ${b.name}${shortTarget}`);
+                }
+              }
+            }
+          } catch {
+            // ignore non-json lines
+          }
+        }
+      }
+    });
     child.stderr.on("data", (d) => (stderr += d.toString()));
     child.on("close", (code) => {
+      if (heartbeat) clearInterval(heartbeat);
       resolve({ ok: code === 0, code, stdout: stdout.trim(), stderr: stderr.trim() });
     });
 
@@ -300,11 +336,16 @@ async function runSingleTask(task, baseBranch, token) {
       "20",
       "--permission-mode",
       "bypassPermissions",
+      "--output-format",
+      "stream-json",
+      "--verbose",
       "-p",
     ],
     prompt: execPrompt,
     cwd: wtPath,
     env: execEnv,
+    label: task.id,
+    streamJson: true,
   });
 
   if (!execRes.ok) {
