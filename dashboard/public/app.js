@@ -15,13 +15,20 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const SWARM_TOKEN = document.querySelector('meta[name="swarm-token"]')?.getAttribute("content") || "";
+  const VALID_STATUSES = new Set(["done", "blocked", "pending"]);
 
   function escapeHtml(str) {
     return String(str || "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeStatus(status) {
+    return VALID_STATUSES.has(status) ? status : "pending";
   }
 
   function renderMarkdownLite(text) {
@@ -34,9 +41,11 @@
   }
 
   async function api(url, opts = {}) {
+    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    if (SWARM_TOKEN) headers["X-Swarm-Token"] = SWARM_TOKEN;
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
       ...opts,
+      headers,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -227,7 +236,7 @@
               <div class="history-item-title">${escapeHtml(item.title)}</div>
               <div class="history-item-meta">
                 <span class="source-tag">${item.source === "cli" ? "CLI" : "Web"}</span>
-                <span>${item.messageCount || 0} msgs</span>
+                <span>${Number(item.messageCount) || 0} msgs</span>
                 <span>${formatShortDate(item.updatedAt)}</span>
               </div>
             </div>
@@ -383,20 +392,24 @@
       return;
     }
     el.innerHTML = tasks
-      .map(
-        (t) => `
+      .map((t) => {
+        const st = safeStatus(t.status);
+        const deps = escapeHtml((t.depends_on || []).join(", ") || "nenhuma");
+        const files = escapeHtml((t.allowed_files || []).join(", "));
+        const attempts = Number(t.attempts) || 0;
+        return `
         <div class="task-card">
           <div class="task-head">
             <span class="task-title">${escapeHtml(t.id)}: ${escapeHtml(t.title)}</span>
-            <span class="badge ${escapeHtml(t.status || "pending")}">${statusLabel(t.status)}</span>
+            <span class="badge ${st}">${statusLabel(st)}</span>
           </div>
           <div class="task-meta">
-            depende de: ${(t.depends_on || []).join(", ") || "nenhuma"} · tentativas: ${t.attempts || 0}<br>
-            ficheiros: ${(t.allowed_files || []).join(", ")}
+            depende de: ${deps} | tentativas: ${attempts}<br>
+            ficheiros: ${files}
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join("");
   }
 
@@ -420,7 +433,8 @@
 
   function appendLogLine(line) {
     const el = $("live-logs");
-    el.textContent += (el.textContent ? "\n" : "") + line;
+    const lines = (el.textContent ? el.textContent.split("\n") : []).concat(String(line));
+    el.textContent = lines.slice(-500).join("\n");
     el.scrollTop = el.scrollHeight;
   }
 
@@ -455,10 +469,11 @@
           `;
         }
 
+        const safeRole = m.role === "user" ? "user" : "assistant";
         return `
-          <article class="msg ${m.role}">
+          <article class="msg ${safeRole}">
             <div class="msg-meta">
-              <span>${m.role === "user" ? "Tu" : escapeHtml(m.meta || "Swarm")}</span>
+              <span>${safeRole === "user" ? "Tu" : escapeHtml(m.meta || "Swarm")}</span>
             </div>
             ${toolsHtml}
             <div class="msg-bubble">${renderMarkdownLite(m.text || (m.streaming ? "A pensar..." : ""))}</div>
@@ -501,9 +516,11 @@
     if (state.activeEventSource) {
       state.activeEventSource.close();
     }
-    const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream`);
+    const tokenQ = SWARM_TOKEN ? `?token=${encodeURIComponent(SWARM_TOKEN)}` : "";
+    const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream${tokenQ}`);
     state.activeEventSource = es;
 
+    let terminal = false;
     ["log", "assistant", "tool", "session", "status"].forEach((evName) => {
       es.addEventListener(evName, (e) => {
         let data = e.data;
@@ -514,6 +531,7 @@
         }
         onEvent(evName, data);
         if (evName === "status" && (data.status === "done" || data.status === "failed")) {
+          terminal = true;
           es.close();
           if (state.activeEventSource === es) state.activeEventSource = null;
         }
@@ -523,6 +541,9 @@
     es.onerror = () => {
       es.close();
       if (state.activeEventSource === es) state.activeEventSource = null;
+      if (!terminal) {
+        onEvent("status", { status: "failed", exitCode: -1 });
+      }
     };
   }
 
@@ -858,8 +879,8 @@
 
   function updateWizardPathPreview() {
     const name = ($("wiz-project-name").value || "").trim().replace(/[<>:"/\\|?*]/g, "");
-    const base = state.baseDir || "C:\\Users\\OnWings\\Desktop\\28842\\Projetos";
-    $("wiz-path-preview").textContent = name ? `Pasta: ${base}\\${name}` : `Pasta base: ${base}`;
+    const base = state.baseDir || "";
+    $("wiz-path-preview").textContent = name && base ? `Pasta: ${base}\\${name}` : base ? `Pasta base: ${base}` : "";
   }
 
   function openGuidedWizard() {
@@ -884,7 +905,8 @@
 
   function appendWizLog(line) {
     const el = $("wiz-live-logs");
-    el.textContent += (el.textContent ? "\n" : "") + line;
+    const lines = (el.textContent ? el.textContent.split("\n") : []).concat(String(line));
+    el.textContent = lines.slice(-500).join("\n");
     el.scrollTop = el.scrollHeight;
   }
 
@@ -914,12 +936,15 @@
     let projectPath = "";
     if (targetMode === "new") {
       const name = $("wiz-project-name").value.trim().replace(/[<>:"/\\|?*]/g, "");
-      if (!name) {
-        alert("Indica um nome para o novo projeto.");
+      if (!name || /^\.+$/.test(name) || name.includes("..")) {
+        alert("Indica um nome valido para o novo projeto.");
         return;
       }
-      const base = state.baseDir || "C:\\Users\\OnWings\\Desktop\\28842\\Projetos";
-      projectPath = `${base}\\${name}`;
+      if (!state.baseDir) {
+        alert("Pasta base indisponivel. Usa 'Abrir Pasta Existente' para selecionar o caminho.");
+        return;
+      }
+      projectPath = `${state.baseDir}\\${name}`;
     } else {
       if (!state.activeProject) {
         alert("Não há projeto atual selecionado.");

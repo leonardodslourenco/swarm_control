@@ -1,7 +1,11 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import url from "node:url";
+
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
+const VALID_HOST_RE = /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 
 export function createDashboardServer(deps = {}) {
   const {
@@ -11,6 +15,8 @@ export function createDashboardServer(deps = {}) {
     projectManager,
     swarmActions,
     chatHistory,
+    requireAuth = false,
+    authToken = crypto.randomBytes(32).toString("hex"),
     publicDir = path.join(process.cwd(), "dashboard", "public"),
   } = deps;
 
@@ -19,15 +25,56 @@ export function createDashboardServer(deps = {}) {
     throw new Error("Segurança: dashboard só pode escutar em 127.0.0.1");
   }
 
-  const server = http.createServer(async (req, res) => {
-    const parsedUrl = url.parse(req.url, true);
-    const pathname = parsedUrl.pathname;
-    const method = req.method;
+  const sseClients = new Set();
 
-    // CORS headers for local development
-    res.setHeader("Access-Control-Allow-Origin", `http://${host}:${port}`);
+  function applySecurityHeaders(res) {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
+  }
+
+  const server = http.createServer(async (req, res) => {
+    applySecurityHeaders(res);
+
+    // DNS rebinding defense: strictly validate Host header
+    const reqHost = String(req.headers.host || "");
+    if (!VALID_HOST_RE.test(reqHost)) {
+      sendJson(res, 403, { error: "Forbidden host" });
+      return;
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || "/", `http://${reqHost}`);
+    } catch {
+      sendJson(res, 400, { error: "Bad request URL" });
+      return;
+    }
+
+    const pathname = parsedUrl.pathname;
+    const method = req.method || "GET";
+    const queryObj = Object.fromEntries(parsedUrl.searchParams.entries());
+
+    // Strict same-origin CORS & cross-site CSRF protection
+    const origin = req.headers.origin;
+    const expectedOrigin = `http://${reqHost}`;
+    if (origin && origin !== expectedOrigin) {
+      sendJson(res, 403, { error: "Forbidden cross-origin request" });
+      return;
+    }
+    const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+      sendJson(res, 403, { error: "Forbidden cross-site request" });
+      return;
+    }
+
+    res.setHeader("Access-Control-Allow-Origin", expectedOrigin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Swarm-Token");
 
     if (method === "OPTIONS") {
       res.writeHead(204);
@@ -36,7 +83,7 @@ export function createDashboardServer(deps = {}) {
     }
 
     try {
-      // Static files with path traversal protection
+      // Static files with canonical path traversal protection
       if (method === "GET" && (pathname === "/" || pathname === "/index.html" || pathname === "/styles.css" || pathname === "/app.js")) {
         await serveStaticFile(req, res, pathname, publicDir);
         return;
@@ -44,58 +91,90 @@ export function createDashboardServer(deps = {}) {
 
       // API routes
       if (pathname.startsWith("/api/")) {
-        await handleApiRoute(req, res, parsedUrl, pathname, method);
+        if (requireAuth) {
+          const headerToken = String(req.headers["x-swarm-token"] || "");
+          const queryToken = pathname.endsWith("/stream") ? String(queryObj.token || "") : "";
+          const provided = headerToken || queryToken;
+          if (!provided || provided !== authToken) {
+            sendJson(res, 401, { error: "Unauthorized" });
+            return;
+          }
+        }
+        await handleApiRoute(req, res, { query: queryObj }, pathname, method);
         return;
       }
 
       // Unknown route
-      res.writeHead(404, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Not found" }));
+      sendJson(res, 404, { error: "Not found" });
     } catch (err) {
+      if (err && err.statusCode) {
+        if (!res.headersSent) sendJson(res, err.statusCode, { error: err.message });
+        return;
+      }
       console.error(`[${method} ${pathname}] Error:`, err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Internal server error" }));
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "Internal server error" });
+      }
     }
   });
 
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 30_000;
+
   async function serveStaticFile(req, res, pathname, publicDir) {
-    // Normalize path and prevent path traversal
-    let fileName = pathname === "/" ? "index.html" : pathname.slice(1);
-    fileName = path.normalize(fileName).replace(/^(\.\.(\/|\\|$))+/, "");
+    const fileName = pathname === "/" ? "index.html" : pathname.slice(1);
+    const resolvedPublicDir = fs.realpathSync(path.resolve(publicDir));
+    const candidatePath = path.resolve(resolvedPublicDir, fileName);
 
-    const filePath = path.join(publicDir, fileName);
-    const resolvedPublicDir = path.resolve(publicDir);
-    const resolvedFilePath = path.resolve(filePath);
-
-    // Ensure the resolved path is within publicDir
-    if (!resolvedFilePath.startsWith(resolvedPublicDir + path.sep) && resolvedFilePath !== resolvedPublicDir) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Forbidden: path traversal attempt" }));
+    if (!fs.existsSync(candidatePath)) {
+      sendJson(res, 404, { error: "Not found" });
       return;
     }
 
-    if (!fs.existsSync(resolvedFilePath) || !fs.statSync(resolvedFilePath).isFile()) {
-      res.writeHead(404, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Not found" }));
+    const realFilePath = fs.realpathSync(candidatePath);
+    const rel = path.relative(resolvedPublicDir, realFilePath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      sendJson(res, 403, { error: "Forbidden: path traversal attempt" });
       return;
     }
 
-    const ext = path.extname(resolvedFilePath).toLowerCase();
+    if (!fs.statSync(realFilePath).isFile()) {
+      sendJson(res, 404, { error: "Not found" });
+      return;
+    }
+
+    const ext = path.extname(realFilePath).toLowerCase();
     const contentType = {
       ".html": "text/html; charset=utf-8",
       ".css": "text/css; charset=utf-8",
       ".js": "application/javascript; charset=utf-8",
     }[ext] || "application/octet-stream";
 
-    const content = fs.readFileSync(resolvedFilePath);
+    let content = fs.readFileSync(realFilePath);
+    if (ext === ".html" && requireAuth) {
+      const metaTag = `<meta name="swarm-token" content="${authToken}">`;
+      content = Buffer.from(content.toString("utf8").replace("</head>", `  ${metaTag}\n</head>`), "utf8");
+    }
     res.writeHead(200, { "Content-Type": contentType });
     res.end(content);
   }
 
   async function handleApiRoute(req, res, parsedUrl, pathname, method) {
-    const jsonBody = await parseJsonBody(req);
+    let jsonBody = {};
+    if (method === "POST" || method === "PUT" || method === "PATCH") {
+      const ct = String(req.headers["content-type"] || "").toLowerCase();
+      if (!ct.includes("application/json")) {
+        sendJson(res, 415, { error: "Content-Type must be application/json" });
+        return;
+      }
+      jsonBody = await parseJsonBody(req);
+      if (!jsonBody || typeof jsonBody !== "object" || Array.isArray(jsonBody)) {
+        sendJson(res, 400, { error: "JSON body must be an object" });
+        return;
+      }
+    }
 
-    // OmniRoute routes
+    // OmniRoute routes (NEVER forward untrusted jsonBody into start/stop options)
     if (pathname === "/api/omniroute/status" && method === "GET") {
       const result = await omnirouteControl.getOmniRouteStatus();
       sendJson(res, 200, result);
@@ -103,13 +182,13 @@ export function createDashboardServer(deps = {}) {
     }
 
     if (pathname === "/api/omniroute/start" && method === "POST") {
-      const result = await omnirouteControl.startOmniRoute(jsonBody);
+      const result = await omnirouteControl.startOmniRoute({});
       sendJson(res, 200, result);
       return;
     }
 
     if (pathname === "/api/omniroute/stop" && method === "POST") {
-      const result = await omnirouteControl.stopOmniRoute(jsonBody);
+      const result = await omnirouteControl.stopOmniRoute({});
       sendJson(res, 200, result);
       return;
     }
@@ -206,7 +285,13 @@ export function createDashboardServer(deps = {}) {
 
     const chatMatch = pathname.match(/^\/api\/chats\/(.+)$/);
     if (chatMatch) {
-      const chatId = decodeURIComponent(chatMatch[1]);
+      let chatId;
+      try {
+        chatId = decodeURIComponent(chatMatch[1]);
+      } catch {
+        sendJson(res, 400, { error: "Malformed chat ID" });
+        return;
+      }
       if (method === "GET") {
         const projectPath = parsedUrl.query.path || "";
         const chat = chatHistory ? chatHistory.getChat(projectPath, chatId) : null;
@@ -362,16 +447,32 @@ export function createDashboardServer(deps = {}) {
       "Connection": "keep-alive",
     });
 
+    sseClients.add(res);
+    res.on("error", () => {
+      sseClients.delete(res);
+    });
+
     // Send initial job state
     sendSseEvent(res, "status", { status: job.status, exitCode: job.exitCode, result: job.result, sessionId: job.sessionId });
     for (const log of job.logs) {
       sendSseEvent(res, "log", log);
     }
 
+    if (job.status === "done" || job.status === "failed") {
+      sseClients.delete(res);
+      res.end();
+      return;
+    }
+
     const unsubscribe = swarmActions.subscribe(jobId, ({ event, data }) => {
       if (event === "status") {
         const latest = swarmActions.getJob(jobId);
         sendSseEvent(res, event, { ...data, result: latest?.result, sessionId: latest?.sessionId });
+        if (data.status === "done" || data.status === "failed") {
+          unsubscribe();
+          sseClients.delete(res);
+          if (!res.writableEnded) res.end();
+        }
       } else {
         sendSseEvent(res, event, data);
       }
@@ -379,25 +480,48 @@ export function createDashboardServer(deps = {}) {
 
     req.on("close", () => {
       unsubscribe();
+      sseClients.delete(res);
     });
   }
 
   function sendSseEvent(res, event, data) {
-    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    res.write(payload);
+    if (res.writableEnded || res.destroyed) return;
+    try {
+      const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
   }
 
   function parseJsonBody(req) {
     return new Promise((resolve, reject) => {
-      let body = "";
+      let bytes = 0;
+      const chunks = [];
+      let aborted = false;
+
       req.on("data", (chunk) => {
-        body += chunk;
+        if (aborted) return;
+        bytes += chunk.length;
+        if (bytes > MAX_BODY_BYTES) {
+          aborted = true;
+          const err = new Error("Payload Too Large");
+          err.statusCode = 413;
+          req.destroy();
+          reject(err);
+          return;
+        }
+        chunks.push(chunk);
       });
       req.on("end", () => {
+        if (aborted) return;
+        const body = Buffer.concat(chunks).toString("utf8");
         try {
           resolve(body ? JSON.parse(body) : {});
-        } catch (err) {
-          reject(new Error("Invalid JSON"));
+        } catch {
+          const err = new Error("Invalid JSON");
+          err.statusCode = 400;
+          reject(err);
         }
       });
       req.on("error", reject);
@@ -424,6 +548,14 @@ export function createDashboardServer(deps = {}) {
   }
 
   function stop() {
+    for (const client of sseClients) {
+      try {
+        if (!client.writableEnded) client.end();
+      } catch {
+        // ignore
+      }
+    }
+    sseClients.clear();
     return new Promise((resolve, reject) => {
       server.close((err) => {
         if (err) {
@@ -435,7 +567,7 @@ export function createDashboardServer(deps = {}) {
     });
   }
 
-  return { server, start, stop };
+  return { server, authToken, start, stop };
 }
 
 // CLI auto-start when run directly (cross-platform Windows/POSIX safe)
@@ -458,6 +590,7 @@ if (isDirectRun) {
     const deps = {
       host: "127.0.0.1",
       port: Number(process.env.SWARM_DASHBOARD_PORT) || 4173,
+      requireAuth: true,
       omnirouteControl,
       projectManager,
       swarmActions: swarmActions.createActionRunner(),

@@ -140,16 +140,25 @@ export function listChats(projectPath, options = {}) {
   return results.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
 }
 
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
 export function getChat(projectPath, chatId, options = {}) {
   const {
     storePath = DEFAULT_STORE_PATH,
     claudeProjectsDir = DEFAULT_CLAUDE_PROJECTS_DIR,
   } = options;
 
+  if (typeof chatId !== "string" || !chatId.trim()) return null;
+
   if (chatId.startsWith("cli:")) {
     const sid = chatId.slice(4);
+    if (!SAFE_ID_RE.test(sid)) return null;
+    if (typeof projectPath !== "string" || !projectPath.trim()) return null;
     const encodedDir = encodeClaudeProjectDir(projectPath);
-    const filePath = path.join(claudeProjectsDir, encodedDir, `${sid}.jsonl`);
+    const cliDir = path.resolve(claudeProjectsDir, encodedDir);
+    const filePath = path.resolve(cliDir, `${sid}.jsonl`);
+    const rel = path.relative(cliDir, filePath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
     if (!fs.existsSync(filePath)) return null;
     return parseClaudeJsonlSession(filePath);
   }

@@ -43,8 +43,50 @@ function runGit(gitArgs, cwd = ROOT) {
   };
 }
 
+const SAFE_TASK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const UNSAFE_SHELL_RE = /[;|`<>]|\$\(/;
+
+function buildSafeBaseEnv() {
+  const allow = [
+    "PATH",
+    "Path",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "COMSPEC",
+    "ComSpec",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LANG",
+    "NODE_ENV",
+  ];
+  const out = {};
+  for (const k of allow) {
+    if (process.env[k] !== undefined) out[k] = process.env[k];
+  }
+  return out;
+}
+
 function runShell(cmd, cwd = ROOT) {
-  const res = spawnSync(cmd, { cwd, shell: true, encoding: "utf8", timeout: 120_000 });
+  if (typeof cmd !== "string" || !cmd.trim() || UNSAFE_SHELL_RE.test(cmd)) {
+    return {
+      ok: false,
+      status: 1,
+      output: `Comando rejeitado por politica de seguranca: ${cmd}`,
+    };
+  }
+  const res = spawnSync(cmd, {
+    cwd,
+    env: buildSafeBaseEnv(),
+    shell: true,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
   return {
     ok: res.status === 0,
     status: res.status,
@@ -68,8 +110,13 @@ function validateDag(tasks) {
   const errors = [];
 
   for (const t of tasks) {
+    if (typeof t.id !== "string" || !SAFE_TASK_ID_RE.test(t.id)) {
+      errors.push(`ID de tarefa invalido: '${t.id}'. Use apenas [A-Za-z0-9_-].`);
+    }
     for (const dep of t.depends_on || []) {
-      if (!byId.has(dep)) {
+      if (typeof dep !== "string" || !SAFE_TASK_ID_RE.test(dep)) {
+        errors.push(`Dependencia invalida '${dep}' em ${t.id}.`);
+      } else if (!byId.has(dep)) {
         errors.push(`Tarefa ${t.id} depende de '${dep}' que não existe em TASKS.json.`);
       }
     }
@@ -78,6 +125,8 @@ function validateDag(tasks) {
     }
     if (!t.verify_cmd || typeof t.verify_cmd !== "string") {
       errors.push(`Tarefa ${t.id} não tem verify_cmd definido.`);
+    } else if (UNSAFE_SHELL_RE.test(t.verify_cmd)) {
+      errors.push(`Tarefa ${t.id} contem metacaracteres proibidos em verify_cmd.`);
     }
   }
 
@@ -168,7 +217,7 @@ function readOmniRouteToken() {
 
 function buildIsolatedEnv(token, extraEnv = {}) {
   return {
-    ...process.env,
+    ...buildSafeBaseEnv(),
     ANTHROPIC_BASE_URL: OMNIROUTE_URL,
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_AUTH_TOKEN: token,
@@ -307,14 +356,14 @@ function runClaudeHeadless({ cliArgs, prompt, cwd, env, label = "", streamJson =
   });
 }
 
-async function runSingleTask(task, baseBranch, token) {
+async function runSingleTask(task, baseSha, token) {
   const runStamp = Date.now().toString(36);
   const branch = `swarm/${task.id.toLowerCase()}-${runStamp}`;
   const wtPath = path.join(WORKTREES_DIR, `${task.id}-${runStamp}`);
 
   runGit(["worktree", "prune"]);
   fs.mkdirSync(WORKTREES_DIR, { recursive: true });
-  const wtRes = runGit(["worktree", "add", "-B", branch, wtPath, baseBranch]);
+  const wtRes = runGit(["worktree", "add", "-B", branch, wtPath, baseSha]);
   if (!wtRes.ok) {
     return { task, approved: false, reason: `Falha ao criar worktree: ${wtRes.stderr}` };
   }
@@ -358,25 +407,39 @@ async function runSingleTask(task, baseBranch, token) {
     };
   }
 
-  // Ensure all changes in worktree are committed
+  // Ensure all changes in worktree are committed (fail closed)
   const st = runGit(["status", "--porcelain"], wtPath);
+  if (!st.ok) {
+    return { task, branch, wtPath, approved: false, reason: `git status falhou: ${st.stderr}` };
+  }
   if (st.stdout) {
-    runGit(["add", "-A"], wtPath);
-    runGit(["commit", "-m", `feat(${task.id}): ${task.title}`], wtPath);
+    const addRes = runGit(["add", "-A"], wtPath);
+    if (!addRes.ok) {
+      return { task, branch, wtPath, approved: false, reason: `git add falhou: ${addRes.stderr}` };
+    }
+    const safeTitle = String(task.title || "").replace(/[\r\n`$|;<>]/g, " ").slice(0, 120);
+    const commitRes = runGit(["commit", "-m", `feat(${task.id}): ${safeTitle}`], wtPath);
+    if (!commitRes.ok) {
+      return { task, branch, wtPath, approved: false, reason: `git commit falhou: ${commitRes.stderr}` };
+    }
   }
 
-  // Deterministic Blast Radius verification (0 tokens)
-  const diffFilesRes = runGit(["diff", "--name-only", `${baseBranch}...HEAD`], wtPath);
+  // Deterministic Blast Radius verification (0 tokens, pinned base SHA, fail closed)
+  const diffFilesRes = runGit(["diff", "--name-only", `${baseSha}..HEAD`], wtPath);
+  if (!diffFilesRes.ok) {
+    return { task, branch, wtPath, approved: false, reason: `git diff --name-only falhou: ${diffFilesRes.stderr}` };
+  }
   const changedFiles = diffFilesRes.stdout
     .split(/\r?\n/)
     .map((f) => f.trim().replace(/\\/g, "/"))
     .filter(Boolean);
 
-  const allowedSet = new Set([
-    ...task.allowed_files.map((f) => f.replace(/\\/g, "/")),
-    `.swarm/handoffs/${task.id}.md`,
-  ]);
-  const violations = changedFiles.filter((f) => !allowedSet.has(f));
+  const isWin = process.platform === "win32";
+  const norm = (s) => (isWin ? s.toLowerCase() : s);
+  const allowedSet = new Set(
+    [...task.allowed_files.map((f) => f.replace(/\\/g, "/")), `.swarm/handoffs/${task.id}.md`].map(norm)
+  );
+  const violations = changedFiles.filter((f) => !allowedSet.has(norm(f)));
   if (violations.length > 0) {
     return {
       task,
@@ -402,7 +465,20 @@ async function runSingleTask(task, baseBranch, token) {
 
   // Portão 2 — Independent Cross-Review (swarm-critic)
   console.log(`[${task.id}] Portão 1 PASS! A lançar critic (swarm-critic)...`);
-  const diffText = runGit(["diff", `${baseBranch}...HEAD`], wtPath).stdout;
+  const diffRes = runGit(["diff", `${baseSha}..HEAD`], wtPath);
+  if (!diffRes.ok) {
+    return { task, branch, wtPath, approved: false, reason: `git diff falhou: ${diffRes.stderr}` };
+  }
+  const diffText = diffRes.stdout;
+  if (diffText.length > 48_000) {
+    return {
+      task,
+      branch,
+      wtPath,
+      approved: false,
+      reason: `Diff excede o limite de auditoria do critic (${diffText.length} > 48000 bytes). Divide a tarefa.`,
+    };
+  }
   const handoffPath = path.join(wtPath, ".swarm", "handoffs", `${task.id}.md`);
   const handoffText = fs.existsSync(handoffPath) ? fs.readFileSync(handoffPath, "utf8") : "";
 
@@ -422,9 +498,11 @@ async function runSingleTask(task, baseBranch, token) {
     env: criticEnv,
   });
 
-  const verdictText = criticRes.stdout || "";
+  const verdictText = (criticRes.stdout || "").trim();
   const approved =
-    /VEREDICTO:\s*APROVADO/i.test(verdictText) && !/VEREDICTO:\s*REJEITADO/i.test(verdictText);
+    criticRes.ok &&
+    /^VEREDICTO:\s*APROVADO\b/i.test(verdictText) &&
+    !/VEREDICTO:\s*REJEITADO/i.test(verdictText);
 
   if (!approved) {
     return {
@@ -487,7 +565,11 @@ async function main() {
     process.exit(1);
   }
 
-  const baseBranch = runGit(["rev-parse", "--abbrev-ref", "HEAD"]).stdout || "main";
+  const baseShaRes = runGit(["rev-parse", "--verify", "HEAD"]);
+  if (!baseShaRes.ok || !baseShaRes.stdout) {
+    console.error("Nao foi possivel resolver o commit HEAD atual.");
+    process.exit(1);
+  }
   const token = readOmniRouteToken();
 
   let waveNum = 0;
@@ -499,9 +581,10 @@ async function main() {
       break;
     }
 
+    const waveBaseSha = runGit(["rev-parse", "--verify", "HEAD"]).stdout;
     waveNum++;
     console.log(`\n=== VAGA ${waveNum}: ${wave.map((t) => t.id).join(", ")} ===`);
-    const results = await Promise.all(wave.map((t) => runSingleTask(t, baseBranch, token)));
+    const results = await Promise.all(wave.map((t) => runSingleTask(t, waveBaseSha, token)));
 
     const integratedIds = [];
     for (const r of results) {

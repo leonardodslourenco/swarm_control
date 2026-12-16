@@ -1,8 +1,36 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function buildSafeBaseEnv() {
+  const allow = [
+    "PATH",
+    "Path",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "COMSPEC",
+    "ComSpec",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LANG",
+    "NODE_ENV",
+  ];
+  const out = {};
+  for (const k of allow) {
+    if (process.env[k] !== undefined) out[k] = process.env[k];
+  }
+  return out;
+}
 
 export function buildArchitectPrompt({ goal, stack = "", constraints = "", testCmd = "npm test" }) {
   if (typeof goal !== "string" || goal.trim() === "") {
@@ -175,11 +203,12 @@ export function createActionRunner(options = {}) {
 
   function runCommand(id, cmd, args, cwd, env = {}) {
     return new Promise((resolve) => {
+      const safeEnv = { ...buildSafeBaseEnv(), ...env };
       const child = spawnFn
-        ? spawnFn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] })
+        ? spawnFn(cmd, args, { cwd, env: safeEnv, stdio: ["pipe", "pipe", "pipe"] })
         : spawn(cmd, args, {
             cwd,
-            env: { ...process.env, ...env },
+            env: safeEnv,
             shell: process.platform === "win32",
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
@@ -268,20 +297,22 @@ export function createActionRunner(options = {}) {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "swarm-exec",
     };
 
+    const safeEnv = { ...buildSafeBaseEnv(), ...env };
     const child = spawnFn
       ? spawnFn("claude", ["--model", "sonnet", "--permission-mode", "bypassPermissions", "--max-turns", "15", "-p"], {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           stdio: ["pipe", "pipe", "pipe"],
         })
       : spawn("claude", ["--model", "sonnet", "--permission-mode", "bypassPermissions", "--max-turns", "15", "-p"], {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           shell: process.platform === "win32",
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         });
 
+    activeChildren.set(id, child);
     child.stdin?.write(prompt);
     child.stdin?.end();
 
@@ -305,6 +336,7 @@ export function createActionRunner(options = {}) {
     });
 
     child.on("close", (code) => {
+      activeChildren.delete(id);
       if (code === 0) {
         const parsed = parseArchitectOutput(stdout);
         jobs.get(id).result = parsed;
@@ -316,6 +348,7 @@ export function createActionRunner(options = {}) {
     });
 
     child.on("error", (err) => {
+      activeChildren.delete(id);
       appendLog(id, `[spawn error] ${err.message}`);
       setStatus(id, "failed", 1);
     });
@@ -389,23 +422,29 @@ export function createActionRunner(options = {}) {
       "-p",
     ];
     if (sessionId && typeof sessionId === "string" && sessionId.trim()) {
-      cliArgs.splice(0, 0, "--resume", sessionId.trim());
+      const cleanSid = sessionId.trim();
+      if (!SAFE_SESSION_ID_RE.test(cleanSid)) {
+        throw new TypeError("Invalid sessionId format");
+      }
+      cliArgs.splice(0, 0, "--resume", cleanSid);
     }
 
+    const safeEnv = { ...buildSafeBaseEnv(), ...env };
     const child = spawnFn
       ? spawnFn("claude", cliArgs, {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           stdio: ["pipe", "pipe", "pipe"],
         })
       : spawn("claude", cliArgs, {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           shell: process.platform === "win32",
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         });
 
+    activeChildren.set(id, child);
     child.stdin?.write(message.trim());
     child.stdin?.end();
 
@@ -471,6 +510,7 @@ export function createActionRunner(options = {}) {
     });
 
     child.on("close", (code) => {
+      activeChildren.delete(id);
       if (buffer.trim()) processNdjsonLine(buffer);
       const job = jobs.get(id);
       job.result = {
@@ -482,6 +522,7 @@ export function createActionRunner(options = {}) {
     });
 
     child.on("error", (err) => {
+      activeChildren.delete(id);
       appendLog(id, `[spawn error] ${err.message}`);
       setStatus(id, "failed", 1);
     });
@@ -572,9 +613,17 @@ export function createActionRunner(options = {}) {
 
   function stopJob(id) {
     const child = activeChildren.get(id);
-    if (!child) return { ok: false, message: "Job não está em execução" };
+    if (!child) return { ok: false, message: "Job nao esta em execucao" };
     try {
-      child.kill?.();
+      if (process.platform === "win32" && child.pid) {
+        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+          shell: false,
+          windowsHide: true,
+          timeout: 5000,
+        });
+      } else {
+        child.kill?.();
+      }
       activeChildren.delete(id);
       appendLog(id, "[cancelado pelo utilizador]");
       setStatus(id, "failed", -1);

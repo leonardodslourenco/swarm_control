@@ -18,7 +18,7 @@
           <span id="omniroute-status" class="status-pill offline" data-tip="Estado do gateway local OmniRoute em 127.0.0.1:20128" data-tip-pos="bottom">OmniRoute: a verificar...</span>
           <button id="btn-omni-start" class="btn btn-sm btn-primary" data-tip="Arranca o servidor local OmniRoute em background (127.0.0.1:20128)" data-tip-pos="bottom">Arrancar</button>
           <button id="btn-omni-stop" class="btn btn-sm btn-ghost" data-tip="Para o servidor local OmniRoute" data-tip-pos="bottom">Parar</button>
-          <a href="http://127.0.0.1:20128" target="_blank" rel="noopener" class="btn btn-sm btn-ghost" data-tip="Abre o painel web do OmniRoute (fornecedores, combos e estatisticas)" data-tip-pos="bottom">OmniRoute</a>
+          <a href="http://127.0.0.1:20128" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost" data-tip="Abre o painel web do OmniRoute (fornecedores, combos e estatisticas)" data-tip-pos="bottom">OmniRoute</a>
           <span id="omniroute-activity" class="activity-pill idle" data-tip="Atividade e consumos em tempo real do OmniRoute" data-tip-pos="bottom">A aguardar...</span>
           <div id="omniroute-combos" class="combos-inline"></div>
         </div>
@@ -282,7 +282,7 @@
             <span id="wiz-stage-label">A preparar testes iniciais...</span>
             <span id="wiz-progress-count">0/0</span>
           </div>
-          <div class="wiz-progress-bar"><div id="wiz-progress-fill" class="wiz-progress-fill" style="width: 5%"></div></div>
+          <div class="wiz-progress-bar"><div id="wiz-progress-fill" class="wiz-progress-fill"></div></div>
           <div id="wiz-live-tasks" class="wiz-live-tasks"></div>
           <pre id="wiz-live-logs" class="wiz-logs"></pre>
         </section>
@@ -317,7 +317,7 @@
       </div>
       <div class="modal-body">
         <label id="modal-label">Caminho completo da pasta do projeto
-          <input id="modal-path-input" type="text" placeholder="C:\Users\OnWings\Desktop\28842\Projetos\MeuProjeto">
+          <input id="modal-path-input" type="text" placeholder="/caminho/para/o/projeto">
         </label>
         <p id="modal-hint" class="modal-hint"></p>
       </div>

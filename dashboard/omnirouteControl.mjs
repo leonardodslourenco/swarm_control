@@ -128,12 +128,35 @@ export async function stopOmniRoute(options = {}) {
   };
 }
 
+function validateLoopbackBaseUrl(baseUrl) {
+  let parsed;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error("URL base invalido");
+  }
+  if (
+    parsed.protocol !== "http:" ||
+    (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost")
+  ) {
+    throw new Error("Seguranca: baseUrl deve apontar apenas para http://127.0.0.1");
+  }
+  return parsed.origin;
+}
+
 export async function listCombos(options = {}) {
   const {
     tokenPath = path.join(os.homedir(), ".config", "omniroute", "token"),
     fetchFn = globalThis.fetch,
     baseUrl = OMNIROUTE_URL,
   } = options;
+
+  let safeBase;
+  try {
+    safeBase = validateLoopbackBaseUrl(baseUrl);
+  } catch (err) {
+    return { ok: false, combos: [], error: err.message };
+  }
 
   let token = "";
   try {
@@ -142,7 +165,7 @@ export async function listCombos(options = {}) {
     return {
       ok: false,
       combos: [],
-      error: "Token não encontrado",
+      error: "Token nao encontrado",
     };
   }
 
@@ -158,13 +181,14 @@ export async function listCombos(options = {}) {
     return {
       ok: false,
       combos: [],
-      error: "fetchFn não fornecida",
+      error: "fetchFn nao fornecida",
     };
   }
 
   try {
-    const response = await fetchFn(`${baseUrl}/api/combos`, {
+    const response = await fetchFn(`${safeBase}/api/combos`, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {
@@ -204,17 +228,25 @@ export async function getUsageSummary(options = {}) {
     baseUrl = OMNIROUTE_URL,
   } = options;
 
+  let safeBase;
+  try {
+    safeBase = validateLoopbackBaseUrl(baseUrl);
+  } catch (err) {
+    return { ok: false, activeCount: 0, activeRequests: [], error: err.message };
+  }
+
   let token = "";
   try {
     token = fs.readFileSync(tokenPath, "utf8").trim();
   } catch {
-    return { ok: false, activeCount: 0, activeRequests: [], error: "Token não encontrado" };
+    return { ok: false, activeCount: 0, activeRequests: [], error: "Token nao encontrado" };
   }
   if (!token) return { ok: false, activeCount: 0, activeRequests: [], error: "Token vazio" };
 
   try {
-    const response = await fetchFn(`${baseUrl}/api/usage/history`, {
+    const response = await fetchFn(`${safeBase}/api/usage/history`, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) {
       return { ok: false, activeCount: 0, activeRequests: [], error: `HTTP ${response.status}` };

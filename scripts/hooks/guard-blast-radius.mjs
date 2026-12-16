@@ -2,7 +2,8 @@
 /**
  * Gate 0 Hook (PreToolUse: Edit | Write)
  * Enforces Blast Radius (allowed_files) ONLY when SWARM_ALLOWED_FILES is set
- * by the swarm runner. In normal interactive "Fast Lane" sessions, exits 0 immediately.
+ * by the swarm runner. Fail-closed on malformed payloads, symlink-safe,
+ * and case-normalized on Windows.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -12,38 +13,73 @@ if (!rawAllowed) {
   process.exit(0);
 }
 
+const isWin = process.platform === "win32";
+const normKey = (p) => (isWin ? p.toLowerCase() : p);
+
+function resolveCanonical(targetPath) {
+  const abs = path.resolve(targetPath);
+  if (fs.existsSync(abs)) {
+    return fs.realpathSync(abs);
+  }
+  const parts = [];
+  let cur = abs;
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) return abs;
+    parts.unshift(path.basename(cur));
+    cur = parent;
+  }
+  return path.join(fs.realpathSync(cur), ...parts);
+}
+
 let input = "";
 try {
   input = fs.readFileSync(0, "utf8");
 } catch {
-  process.exit(0);
+  process.stderr.write("BLOQUEADO (Portao 0): falha ao ler payload stdin.\n");
+  process.exit(2);
 }
 
 let payload;
 try {
   payload = JSON.parse(input.replace(/^\uFEFF/, ""));
 } catch {
-  process.exit(0);
+  process.stderr.write("BLOQUEADO (Portao 0): payload JSON invalido.\n");
+  process.exit(2);
 }
 
 const targetRaw = payload?.tool_input?.file_path || payload?.tool_input?.path || "";
-if (!targetRaw) {
-  process.exit(0);
+if (!targetRaw || typeof targetRaw !== "string") {
+  process.stderr.write("BLOQUEADO (Portao 0): file_path ausente no payload.\n");
+  process.exit(2);
 }
 
-const cwd = path.resolve(process.cwd());
-const absTarget = path.isAbsolute(targetRaw) ? path.resolve(targetRaw) : path.resolve(cwd, targetRaw);
+const cwd = fs.realpathSync(path.resolve(process.cwd()));
+const absTarget = path.isAbsolute(targetRaw)
+  ? resolveCanonical(targetRaw)
+  : resolveCanonical(path.resolve(cwd, targetRaw));
 const relTarget = path.relative(cwd, absTarget).replace(/\\/g, "/");
 
-const IMMUTABLE_BLACKBOARD = new Set([
-  ".swarm/CONTRACTS.md",
-  ".swarm/SPEC.md",
-  ".swarm/TASKS.json",
-]);
-
-if (IMMUTABLE_BLACKBOARD.has(relTarget)) {
+if (relTarget.startsWith("..") || path.isAbsolute(relTarget)) {
   process.stderr.write(
-    `BLOQUEADO (Portão 0): '${relTarget}' é imutável durante a execução de um Executor.\n`
+    `BLOQUEADO (Portao 0 - Containment): '${relTarget}' esta fora da worktree.\n`
+  );
+  process.exit(2);
+}
+
+const IMMUTABLE_FILES = new Set(
+  [
+    ".swarm/CONTRACTS.md",
+    ".swarm/SPEC.md",
+    ".swarm/TASKS.json",
+    ".claude/settings.json",
+  ].map(normKey)
+);
+
+const relKey = normKey(relTarget);
+if (IMMUTABLE_FILES.has(relKey) || relKey.startsWith(normKey("scripts/hooks/"))) {
+  process.stderr.write(
+    `BLOQUEADO (Portao 0): '${relTarget}' e imutavel durante a execucao de um Executor.\n`
   );
   process.exit(2);
 }
@@ -58,10 +94,10 @@ if (taskId) {
   allowedList.push(`.swarm/handoffs/${taskId}.md`);
 }
 
-const isAllowed = allowedList.some((allowed) => relTarget === allowed);
-if (!isAllowed) {
+const allowedSet = new Set(allowedList.map(normKey));
+if (!allowedSet.has(relKey)) {
   process.stderr.write(
-    `BLOQUEADO (Portão 0 - Blast Radius): '${relTarget}' não está em allowed_files (${allowedList.join(", ")}).\n`
+    `BLOQUEADO (Portao 0 - Blast Radius): '${relTarget}' nao esta em allowed_files (${allowedList.join(", ")}).\n`
   );
   process.exit(2);
 }

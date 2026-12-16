@@ -21,11 +21,12 @@ function copyDirRecursive(src, dest) {
   if (!fs.existsSync(src)) return;
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
     if (entry.isDirectory()) {
       copyDirRecursive(srcPath, destPath);
-    } else {
+    } else if (entry.isFile()) {
       if (!fs.existsSync(destPath)) {
         fs.copyFileSync(srcPath, destPath);
       }
@@ -49,14 +50,21 @@ function writeJsonFile(filePath, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
+const NULL_HOOKS_PATH = process.platform === "win32" ? "NUL" : "/dev/null";
+
 function getGitBranch(dir) {
   try {
-    const res = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd: dir,
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 2000,
-    });
+    const res = spawnSync(
+      "git",
+      ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${NULL_HOOKS_PATH}`, "rev-parse", "--abbrev-ref", "HEAD"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 2000,
+        maxBuffer: 256 * 1024,
+      }
+    );
     if (res.status === 0 && res.stdout) return res.stdout.trim();
   } catch {
     // ignore
@@ -335,20 +343,36 @@ export function commitBlackboard(projectPath, message = "chore(swarm): update bl
     return { ok: true, committed: false, output: "Sem alterações para commit." };
   }
 
-  const addResult = spawnSync("git", ["add", ...filesToAdd], { cwd: swarmDir, encoding: "utf8" });
+  const safeMsg = typeof message === "string" && message.trim() ? message.trim().slice(0, 200) : "chore(swarm): update blackboard context";
+  const addResult = spawnSync("git", ["add", "--", ...filesToAdd], {
+    cwd: swarmDir,
+    encoding: "utf8",
+    timeout: 15_000,
+    maxBuffer: 1024 * 1024,
+  });
   if (addResult.status !== 0) {
     return { ok: false, committed: false, output: addResult.stderr || addResult.stdout || "Erro ao adicionar arquivos" };
   }
 
   // Check if there are staged changes
-  const statusResult = spawnSync("git", ["status", "--porcelain"], { cwd: resolved, encoding: "utf8" });
-  const hasChanges = statusResult.stdout.trim() !== "";
+  const statusResult = spawnSync(
+    "git",
+    ["-c", "core.fsmonitor=false", "status", "--porcelain", "--", ".swarm"],
+    { cwd: resolved, encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024 }
+  );
+  const hasChanges = (statusResult.stdout || "").trim() !== "";
 
   if (!hasChanges) {
     return { ok: true, committed: false, output: "Sem alterações para commit." };
   }
 
-  const commitResult = spawnSync("git", ["commit", "-m", message], { cwd: resolved, encoding: "utf8" });
+  const scopedPaths = filesToAdd.map((f) => `.swarm/${f}`);
+  const commitResult = spawnSync("git", ["commit", "-m", safeMsg, "--", ...scopedPaths], {
+    cwd: resolved,
+    encoding: "utf8",
+    timeout: 15_000,
+    maxBuffer: 1024 * 1024,
+  });
 
   return {
     ok: true,
