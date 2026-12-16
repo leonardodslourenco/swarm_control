@@ -1,4 +1,4 @@
-// Swarm Control Dashboard — Antigravity-style Chat + Local Orchestrator UI
+// Swarm Control Dashboard UI
 (() => {
   const state = {
     projects: [],
@@ -49,17 +49,17 @@
       const status = await api("/api/omniroute/status");
       const badge = $("omniroute-status");
       if (status.running) {
-        badge.textContent = `● OmniRoute Online (${status.port})`;
+        badge.textContent = `OmniRoute Online (${status.port})`;
         badge.className = "status-pill online";
         refreshCombos();
       } else {
-        badge.textContent = "● OmniRoute Parado";
+        badge.textContent = "OmniRoute Parado";
         badge.className = "status-pill offline";
         $("omniroute-combos").innerHTML = "";
       }
     } catch {
       const badge = $("omniroute-status");
-      badge.textContent = "● OmniRoute Erro";
+      badge.textContent = "OmniRoute Erro";
       badge.className = "status-pill offline";
     }
   }
@@ -145,16 +145,15 @@
       .map((p) => {
         const isActive =
           state.activeProject && state.activeProject.path.toLowerCase() === p.path.toLowerCase();
-        const swarmIcon = p.hasSwarm ? "🐝" : "";
+        const swarmTag = p.hasSwarm ? "[swarm]" : "";
         return `
           <button class="popover-item ${isActive ? "active" : ""}" data-path="${escapeHtml(p.path)}">
             <span class="popover-item-left">
-              <span>📁</span>
               <span class="popover-item-name">${escapeHtml(p.name)}</span>
             </span>
             <span class="popover-item-meta">
-              ${swarmIcon ? `<span title="Swarm configurado">${swarmIcon}</span>` : ""}
-              ${isActive ? "<span>✓</span>" : ""}
+              ${swarmTag ? `<span title="Swarm configurado">${swarmTag}</span>` : ""}
+              ${isActive ? "<span>*</span>" : ""}
             </span>
           </button>
         `;
@@ -232,7 +231,7 @@
                 <span>${formatShortDate(item.updatedAt)}</span>
               </div>
             </div>
-            ${canDelete ? `<button class="history-del" data-del-chat="${escapeHtml(item.id)}" data-tip="Apagar conversa">✕</button>` : ""}
+            ${canDelete ? `<button class="history-del" data-del-chat="${escapeHtml(item.id)}" data-tip="Apagar conversa">x</button>` : ""}
           </div>
         `;
       })
@@ -327,7 +326,7 @@
     $("active-project-name").textContent = p ? p.name : "Selecionar Projeto";
     const branchEl = $("active-project-branch");
     if (p && p.gitBranch) {
-      branchEl.textContent = `⎇ ${p.gitBranch}`;
+      branchEl.textContent = p.gitBranch;
       branchEl.classList.remove("hidden");
     } else {
       branchEl.classList.add("hidden");
@@ -380,7 +379,7 @@
   function renderTasks(tasks) {
     const el = $("tasks-container");
     if (!tasks.length) {
-      el.innerHTML = `<div class="task-card" style="color:var(--muted)">Ainda não existem tarefas planeadas. Usa o <strong>✨ Assistente</strong> ou o modo <strong>Planeador</strong> no chat!</div>`;
+      el.innerHTML = `<div class="task-card" style="color:var(--muted)">Ainda nao existem tarefas planeadas. Usa o <strong>Assistente</strong> ou o modo <strong>Planeador</strong> no chat.</div>`;
       return;
     }
     el.innerHTML = tasks
@@ -388,7 +387,7 @@
         (t) => `
         <div class="task-card">
           <div class="task-head">
-            <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
+            <span class="task-title">${escapeHtml(t.id)}: ${escapeHtml(t.title)}</span>
             <span class="badge ${escapeHtml(t.status || "pending")}">${statusLabel(t.status)}</span>
           </div>
           <div class="task-meta">
@@ -443,15 +442,15 @@
       .map((m, idx) => {
         const toolsHtml =
           m.tools && m.tools.length
-            ? `<div class="tool-pills">${m.tools.map((t) => `<span class="tool-pill">⚙ ${escapeHtml(t)}</span>`).join("")}</div>`
+            ? `<div class="tool-pills">${m.tools.map((t) => `<span class="tool-pill">${escapeHtml(t)}</span>`).join("")}</div>`
             : "";
 
         let archHtml = "";
         if (m.archResult && m.archResult.ok) {
           archHtml = `
             <div class="arch-card-actions">
-              <button class="btn btn-sm btn-primary" data-arch-save="${idx}">💾 Guardar & Commit .swarm/</button>
-              <button class="btn btn-sm btn-ghost" data-arch-run="${idx}">🚀 Executar Swarm (--all)</button>
+              <button class="btn btn-sm btn-primary" data-arch-save="${idx}">Guardar e Commit .swarm/</button>
+              <button class="btn btn-sm btn-ghost" data-arch-run="${idx}">Executar Swarm (--all)</button>
             </div>
           `;
         }
@@ -487,7 +486,7 @@
           body: JSON.stringify({ path: state.activeProject.path, message: "chore(swarm): blackboard gerado via dashboard" }),
         });
         await loadBlackboard();
-        btn.textContent = "✅ Guardado e comitado!";
+        btn.textContent = "Guardado e comitado";
       });
     });
 
@@ -615,7 +614,7 @@
               const taskLines = (data.result.tasks || [])
                 .map((t) => `- **${t.id}**: ${t.title}`)
                 .join("\n");
-              assistantMsg.text = `Contexto gerado com sucesso (${data.result.tasks.length} tarefas):\n\n${taskLines}\n\nPodes rever os ficheiros no Painel Swarm → Blackboard ou clicar abaixo para guardar e arrancar.`;
+              assistantMsg.text = `Contexto gerado com sucesso (${data.result.tasks.length} tarefas):\n\n${taskLines}\n\nPodes rever os ficheiros no Painel do Projeto (Plano) ou clicar abaixo para guardar e arrancar.`;
             } else {
               assistantMsg.text = `Erro ao gerar contexto: ${data.result?.error || "Verifica os logs."}`;
             }
@@ -703,7 +702,7 @@
             message: "chore(swarm): auto-save before running tasks",
           }),
         });
-        if (c.committed) appendLogLine("✔ Alterações guardadas automaticamente antes de arrancar.");
+        if (c.committed) appendLogLine("[ok] Alteracoes guardadas automaticamente antes de arrancar.");
       } catch (err) {
         appendLogLine(`[aviso] Auto-save git: ${err.message}`);
       }
@@ -849,10 +848,10 @@
     backBtn.classList.toggle("hidden", step !== 2 || wiz.busy);
     stopBtn.classList.toggle("hidden", !wiz.runningJobId);
 
-    if (step === 1) primaryBtn.textContent = "1. Gerar Arquitetura & Plano →";
-    else if (step === 2) primaryBtn.textContent = "🚀 Aprovar, Criar Testes & Construir Tudo";
+    if (step === 1) primaryBtn.textContent = "1. Gerar Arquitetura e Plano";
+    else if (step === 2) primaryBtn.textContent = "Aprovar, Criar Testes e Construir Tudo";
     else if (step === 3) primaryBtn.textContent = "A construir...";
-    else if (step === 4) primaryBtn.textContent = "💬 Abrir Projeto no Chat";
+    else if (step === 4) primaryBtn.textContent = "Abrir Projeto no Chat";
 
     primaryBtn.disabled = wiz.busy || step === 3;
   }
@@ -940,7 +939,7 @@
       statusBox.textContent = "A verificar OmniRoute (127.0.0.1:20128)...";
       const omni = await api("/api/omniroute/status");
       if (!omni.running) {
-        statusBox.textContent = "OmniRoute estava parado — a arrancar automaticamente...";
+        statusBox.textContent = "OmniRoute parado. A arrancar automaticamente...";
         await api("/api/omniroute/start", { method: "POST", body: "{}" });
         await new Promise((r) => setTimeout(r, 3500));
         await refreshOmniRoute();
@@ -987,7 +986,7 @@
           (t) => `
           <div class="task-card">
             <div class="task-head">
-              <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
+              <span class="task-title">${escapeHtml(t.id)}: ${escapeHtml(t.title)}</span>
               <span class="badge pending">${(t.depends_on || []).length ? "dep: " + escapeHtml(t.depends_on.join(", ")) : "Vaga 1"}</span>
             </div>
             <div class="task-meta">
@@ -1027,7 +1026,7 @@
         }),
       });
       if (!saveRes.ok) throw new Error(saveRes.error || "TASKS.json inválido");
-      appendWizLog("✔ Blackboard gravado em .swarm/");
+      appendWizLog("[ok] Blackboard gravado em .swarm/");
 
       // 2. Bootstrap package.json + stubs + frozen tests
       $("wiz-stage-label").textContent = "A criar package.json, stubs e testes determinísticos...";
@@ -1048,7 +1047,7 @@
         method: "POST",
         body: JSON.stringify({ path: wiz.projectPath }),
       });
-      appendWizLog(`✔ Git commit: ${commitRes.output || "OK"}`);
+      appendWizLog(`[ok] Git commit: ${commitRes.output || "OK"}`);
 
       // 4. Launch Swarm --all and poll task progress live
       $("wiz-stage-label").textContent = "Swarm a construir tarefas em paralelo (Executores + Critic)...";
@@ -1065,7 +1064,7 @@
               (t) => `
               <div class="task-card">
                 <div class="task-head">
-                  <span class="task-title">${escapeHtml(t.id)} — ${escapeHtml(t.title)}</span>
+                  <span class="task-title">${escapeHtml(t.id)}: ${escapeHtml(t.title)}</span>
                   <span class="badge ${escapeHtml(t.status || "pending")}">${escapeHtml(t.status || "pending")}</span>
                 </div>
               </div>
@@ -1107,7 +1106,7 @@
       const doneFinal = tasksFinal.filter((t) => t.status === "done").length;
       const blockedFinal = tasksFinal.filter((t) => t.status === "blocked").length;
 
-      $("wiz-done-icon").textContent = blockedFinal === 0 && testDone.status === "done" ? "✅" : "⚠️";
+      $("wiz-done-icon").textContent = blockedFinal === 0 && testDone.status === "done" ? "OK" : "AVISO";
       $("wiz-done-title").textContent =
         blockedFinal === 0 && testDone.status === "done"
           ? "Projeto construído e validado pelo Swarm!"
@@ -1347,7 +1346,7 @@
       const u = await api("/api/omniroute/usage");
       if (!u.ok) {
         el.className = "activity-pill idle";
-        el.textContent = "📊 Sem dados";
+        el.textContent = "Sem dados";
         return;
       }
       const totalTokM = ((u.totalPromptTokens + u.totalCompletionTokens) / 1_000_000).toFixed(2);
@@ -1355,17 +1354,17 @@
       if (u.activeCount > 0) {
         const models = (u.activeRequests || []).map((a) => `${a.model} (${a.count})`).join(", ");
         el.className = "activity-pill working";
-        el.textContent = `⚡ ${u.activeCount} agente(s) a trabalhar...`;
+        el.textContent = `${u.activeCount} agente(s) a trabalhar...`;
         el.setAttribute(
           "data-tip",
-          `Ativo agora: ${models} | Total: ${u.totalRequests} pedidos · ${totalTokM}M tokens · ${costStr}`
+          `Ativo agora: ${models} | Total: ${u.totalRequests} pedidos, ${totalTokM}M tokens, ${costStr}`
         );
       } else {
         el.className = "activity-pill idle";
-        el.textContent = `📊 ${u.totalRequests} req · ${costStr}`;
+        el.textContent = `${u.totalRequests} req | ${costStr}`;
         el.setAttribute(
           "data-tip",
-          `Nenhum agente ativo agora | Total: ${u.totalRequests} pedidos · ${totalTokM}M tokens · Cache: ${(u.totalCachedInputTokens / 1_000_000).toFixed(2)}M · Custo est.: ${costStr}`
+          `Nenhum agente ativo agora | Total: ${u.totalRequests} pedidos, ${totalTokM}M tokens, Cache: ${(u.totalCachedInputTokens / 1_000_000).toFixed(2)}M, Custo est.: ${costStr}`
         );
       }
     } catch {
