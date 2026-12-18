@@ -32,7 +32,8 @@
   }
 
   function renderMarkdownLite(text) {
-    const escaped = escapeHtml(text);
+    const bounded = String(text || "").slice(0, 100_000);
+    const escaped = escapeHtml(bounded);
     const withBlocks = escaped.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, _lang, code) => {
       return `<pre><code>${code}</code></pre>`;
     });
@@ -1436,6 +1437,10 @@
   refreshOmniRoute();
   refreshActivity();
   loadProjects();
-  setInterval(refreshOmniRoute, 10000);
-  setInterval(refreshActivity, 4000);
+  setInterval(() => {
+    if (!document.hidden) refreshOmniRoute();
+  }, 10000);
+  setInterval(() => {
+    if (!document.hidden) refreshActivity();
+  }, 4000);
 })();

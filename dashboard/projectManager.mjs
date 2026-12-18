@@ -40,14 +40,51 @@ function readJsonFile(filePath, defaultValue) {
       return JSON.parse(fs.readFileSync(filePath, "utf8"));
     }
   } catch {
-    // ignore parse errors, return default
+    try {
+      fs.renameSync(filePath, `${filePath}.corrupt.${Date.now()}`);
+    } catch {
+      // ignore backup error
+    }
   }
   return defaultValue;
 }
 
 function writeJsonFile(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function safeReadContainedFile(baseDir, targetPath, maxBytes = 2 * 1024 * 1024) {
+  if (!fs.existsSync(targetPath)) return "";
+  try {
+    const lstat = fs.lstatSync(targetPath);
+    if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > maxBytes) return "";
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(targetPath);
+    const rel = path.relative(realBase, realTarget);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return "";
+    return fs.readFileSync(realTarget, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function safeWriteContainedFile(baseDir, targetPath, content) {
+  if (fs.existsSync(targetPath)) {
+    const lstat = fs.lstatSync(targetPath);
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Recusado escrever em symlink: ${path.basename(targetPath)}`);
+    }
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(targetPath);
+    const rel = path.relative(realBase, realTarget);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`Caminho fora do diretorio do projeto: ${path.basename(targetPath)}`);
+    }
+  }
+  fs.writeFileSync(targetPath, content, "utf8");
 }
 
 const NULL_HOOKS_PATH = process.platform === "win32" ? "NUL" : "/dev/null";
@@ -255,9 +292,9 @@ export function readBlackboard(projectPath) {
   const tasksPath = path.join(swarmDir, "TASKS.json");
   const handoffsDir = path.join(swarmDir, "handoffs");
 
-  const spec = fs.existsSync(specPath) ? fs.readFileSync(specPath, "utf8") : "";
-  const contracts = fs.existsSync(contractsPath) ? fs.readFileSync(contractsPath, "utf8") : "";
-  const tasksRaw = fs.existsSync(tasksPath) ? fs.readFileSync(tasksPath, "utf8") : "";
+  const spec = safeReadContainedFile(resolved, specPath);
+  const contracts = safeReadContainedFile(resolved, contractsPath);
+  const tasksRaw = safeReadContainedFile(resolved, tasksPath);
 
   let tasks = [];
   if (tasksRaw) {
@@ -275,7 +312,7 @@ export function readBlackboard(projectPath) {
   if (fs.existsSync(handoffsDir)) {
     const files = fs.readdirSync(handoffsDir).filter((f) => f.endsWith(".md")).sort();
     for (const file of files) {
-      const content = fs.readFileSync(path.join(handoffsDir, file), "utf8");
+      const content = safeReadContainedFile(resolved, path.join(handoffsDir, file), 512 * 1024);
       const id = file.replace(/\.md$/, "");
       handoffs.push({ id, file, content });
     }
@@ -284,7 +321,11 @@ export function readBlackboard(projectPath) {
   // Git status
   let gitStatus = "";
   if (fs.existsSync(path.join(resolved, ".git"))) {
-    const result = spawnSync("git", ["status", "--short"], { cwd: resolved, encoding: "utf8" });
+    const result = spawnSync(
+      "git",
+      ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${NULL_HOOKS_PATH}`, "status", "--short"],
+      { cwd: resolved, encoding: "utf8", timeout: 5000, maxBuffer: 512 * 1024, windowsHide: true }
+    );
     gitStatus = result.stdout || "";
   }
 
@@ -314,15 +355,15 @@ export function writeBlackboardFiles(projectPath, { spec, contracts, tasksJson }
   const written = [];
 
   if (spec !== undefined) {
-    fs.writeFileSync(path.join(swarmDir, "SPEC.md"), spec, "utf8");
+    safeWriteContainedFile(resolved, path.join(swarmDir, "SPEC.md"), String(spec));
     written.push("SPEC.md");
   }
   if (contracts !== undefined) {
-    fs.writeFileSync(path.join(swarmDir, "CONTRACTS.md"), contracts, "utf8");
+    safeWriteContainedFile(resolved, path.join(swarmDir, "CONTRACTS.md"), String(contracts));
     written.push("CONTRACTS.md");
   }
   if (tasksJson !== undefined) {
-    fs.writeFileSync(path.join(swarmDir, "TASKS.json"), tasksJson, "utf8");
+    safeWriteContainedFile(resolved, path.join(swarmDir, "TASKS.json"), String(tasksJson));
     written.push("TASKS.json");
   }
 
@@ -383,21 +424,27 @@ export function commitBlackboard(projectPath, message = "chore(swarm): update bl
 
 export function commitAll(projectPath, message = "chore(swarm): initial project scaffold, blackboard, and frozen tests") {
   const resolved = path.resolve(projectPath);
+  const gitOpts = { cwd: resolved, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true };
+  const safeFlags = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${NULL_HOOKS_PATH}`];
   if (!fs.existsSync(path.join(resolved, ".git"))) {
-    spawnSync("git", ["init"], { cwd: resolved, encoding: "utf8" });
+    spawnSync("git", [...safeFlags, "init"], gitOpts);
   }
-  const addResult = spawnSync("git", ["add", "-A"], { cwd: resolved, encoding: "utf8" });
+  const addResult = spawnSync("git", [...safeFlags, "add", "-A"], gitOpts);
   if (addResult.status !== 0) {
     return { ok: false, committed: false, output: addResult.stderr || addResult.stdout || "Erro no git add" };
   }
-  const statusResult = spawnSync("git", ["status", "--porcelain"], { cwd: resolved, encoding: "utf8" });
-  if (!statusResult.stdout.trim()) {
-    return { ok: true, committed: false, output: "Sem alterações para commit." };
+  const statusResult = spawnSync("git", [...safeFlags, "status", "--porcelain"], gitOpts);
+  if (!(statusResult.stdout || "").trim()) {
+    return { ok: true, committed: false, output: "Sem alteracoes para commit." };
   }
-  const commitResult = spawnSync("git", ["commit", "-m", message], { cwd: resolved, encoding: "utf8" });
+  const safeMsg =
+    typeof message === "string" && message.trim()
+      ? message.trim().replace(/[\r\n]/g, " ").slice(0, 200)
+      : "chore(swarm): initial project scaffold, blackboard, and frozen tests";
+  const commitResult = spawnSync("git", [...safeFlags, "commit", "-m", safeMsg], gitOpts);
   return {
     ok: commitResult.status === 0,
     committed: commitResult.status === 0,
-    output: commitResult.stdout || commitResult.stderr || "Commit concluído",
+    output: commitResult.stdout || commitResult.stderr || "Commit concluido",
   };
 }

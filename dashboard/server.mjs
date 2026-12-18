@@ -7,6 +7,14 @@ import url from "node:url";
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
 const VALID_HOST_RE = /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 
+function timingSafeTokenMatch(provided, expected) {
+  if (typeof provided !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function createDashboardServer(deps = {}) {
   const {
     host = "127.0.0.1",
@@ -95,7 +103,7 @@ export function createDashboardServer(deps = {}) {
           const headerToken = String(req.headers["x-swarm-token"] || "");
           const queryToken = pathname.endsWith("/stream") ? String(queryObj.token || "") : "";
           const provided = headerToken || queryToken;
-          if (!provided || provided !== authToken) {
+          if (!provided || !timingSafeTokenMatch(provided, authToken)) {
             sendJson(res, 401, { error: "Unauthorized" });
             return;
           }
@@ -303,7 +311,10 @@ export function createDashboardServer(deps = {}) {
         return;
       }
       if (method === "DELETE") {
-        const result = chatHistory ? chatHistory.deleteChat(chatId) : { ok: false };
+        const projectPath = parsedUrl.query.path || "";
+        const result = chatHistory
+          ? chatHistory.deleteChat(chatId, projectPath ? { projectPath } : {})
+          : { ok: false };
         sendJson(res, 200, result);
         return;
       }
