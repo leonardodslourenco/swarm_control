@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createDashboardServer } from "../../dashboard/server.mjs";
-import { getChat } from "../../dashboard/chatHistory.mjs";
+import { getChat, saveChat, deleteChat } from "../../dashboard/chatHistory.mjs";
 import { createActionRunner } from "../../dashboard/swarmActions.mjs";
 import { listCombos } from "../../dashboard/omnirouteControl.mjs";
+import { parseSafeVerifyCmd } from "../../scripts/swarm-run.mjs";
 
 test("Security C1/C2/H4/H11: auth token, CSRF Content-Type, Origin check, no jsonBody forwarding, and security headers", async () => {
   const tmpPublic = fs.mkdtempSync(path.join(os.tmpdir(), "sec-pub-"));
@@ -125,4 +126,85 @@ test("Security H7: guard-blast-radius fails closed on invalid JSON and blocks ca
     encoding: "utf8",
   });
   assert.equal(upperBlackboard.status, 2);
+
+  // Traversal in SWARM_TASK_ID must fail closed
+  const badTaskId = spawnSync(process.execPath, [hookPath], {
+    input: JSON.stringify({ tool_input: { file_path: ".claude/settings.json" } }),
+    env: { ...process.env, SWARM_ALLOWED_FILES: "src/app.mjs", SWARM_TASK_ID: "../../.claude/settings" },
+    encoding: "utf8",
+  });
+  assert.equal(badTaskId.status, 2);
+});
+
+test("Security C4 (Pass 2): parseSafeVerifyCmd blocks shell/eval/chaining bypasses and allows safe commands", () => {
+  // Bypasses that must be rejected
+  assert.equal(parseSafeVerifyCmd("node -e \"console.log(1)\"").ok, false);
+  assert.equal(parseSafeVerifyCmd("node --test tests/a.test.mjs & whoami").ok, false);
+  assert.equal(parseSafeVerifyCmd("node --test tests/a.test.mjs && powershell -c calc").ok, false);
+  assert.equal(parseSafeVerifyCmd("node --test ../../secret.mjs").ok, false);
+  assert.equal(parseSafeVerifyCmd("node --test tests/a.test.mjs\nwhoami").ok, false);
+  assert.equal(parseSafeVerifyCmd("powershell -Command Get-Process").ok, false);
+  assert.equal(parseSafeVerifyCmd("npm install malicious").ok, false);
+
+  // Legitimate commands that must be accepted
+  assert.equal(parseSafeVerifyCmd("node --test tests/a.test.mjs").ok, true);
+  assert.equal(parseSafeVerifyCmd("node --check src/a.mjs && node --test tests/a.test.mjs").ok, true);
+  assert.equal(parseSafeVerifyCmd("npm test").ok, true);
+  assert.equal(parseSafeVerifyCmd("npm run test:unit").ok, true);
+});
+
+test("Security H9 (Pass 2): bootstrapProject isolates process.env via buildSafeBaseEnv", () => {
+  const prevSecret = process.env.SWARM_TEST_HOST_SECRET;
+  process.env.SWARM_TEST_HOST_SECRET = "do-not-leak-me";
+  let capturedEnv = null;
+  try {
+    const runner = createActionRunner({
+      spawnFn: (_cmd, _args, opts) => {
+        capturedEnv = opts.env;
+        return {
+          stdin: { write() {}, end() {} },
+          stdout: { on() {} },
+          stderr: { on() {} },
+          on() {},
+        };
+      },
+    });
+    runner.bootstrapProject({ projectPath: process.cwd() });
+    assert.ok(capturedEnv);
+    assert.equal(capturedEnv.SWARM_TEST_HOST_SECRET, undefined);
+    assert.equal(capturedEnv.ANTHROPIC_BASE_URL, "http://127.0.0.1:20128");
+  } finally {
+    if (prevSecret === undefined) delete process.env.SWARM_TEST_HOST_SECRET;
+    else process.env.SWARM_TEST_HOST_SECRET = prevSecret;
+  }
+});
+
+test("Security M4/M5 (Pass 2): chatHistory enforces project scoping, message caps, and corrupt store backup", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sec-chat-"));
+  const storePath = path.join(tmpDir, "chat-history.json");
+  const projA = path.join(tmpDir, "proj-a");
+  const projB = path.join(tmpDir, "proj-b");
+  try {
+    // Save chat in projA with oversized message list
+    const manyMsgs = Array.from({ length: 250 }, (_, i) => ({ role: "user", text: `m-${i}` }));
+    const saved = saveChat({ id: "c1", projectPath: projA, title: "Secret A", messages: manyMsgs }, { storePath });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.chat.messages.length, 200);
+
+    // Cross-project getChat and deleteChat must fail/no-op
+    assert.equal(getChat(projB, "c1", { storePath }), null);
+    assert.notEqual(getChat(projA, "c1", { storePath }), null);
+    const delWrong = deleteChat("c1", { storePath, projectPath: projB });
+    assert.equal(delWrong.deleted, false);
+    const delRight = deleteChat("c1", { storePath, projectPath: projA });
+    assert.equal(delRight.deleted, true);
+
+    // Corrupt store gets backed up instead of silently discarded
+    fs.writeFileSync(storePath, "{not valid json", "utf8");
+    assert.equal(getChat(projA, "c1", { storePath }), null);
+    const backups = fs.readdirSync(tmpDir).filter((f) => f.startsWith("chat-history.json.corrupt."));
+    assert.equal(backups.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
