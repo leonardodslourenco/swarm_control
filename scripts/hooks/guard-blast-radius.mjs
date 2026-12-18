@@ -89,8 +89,13 @@ const allowedList = rawAllowed
   .map((s) => s.trim().replace(/\\/g, "/").replace(/^\.\//, ""))
   .filter(Boolean);
 
+const SAFE_TASK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const taskId = (process.env.SWARM_TASK_ID || "").trim();
 if (taskId) {
+  if (!SAFE_TASK_ID_RE.test(taskId)) {
+    process.stderr.write("BLOQUEADO (Portao 0): SWARM_TASK_ID invalido.\n");
+    process.exit(2);
+  }
   allowedList.push(`.swarm/handoffs/${taskId}.md`);
 }
 
