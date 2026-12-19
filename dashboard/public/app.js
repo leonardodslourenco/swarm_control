@@ -12,6 +12,7 @@
     activeEventSource: null,
     modalMode: "create", // "create" | "register"
     isSending: false,
+    isStartingOmniRoute: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -49,6 +50,9 @@
       headers,
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      throw new Error("Sessao expirada (401) - recarrega a pagina (F5)");
+    }
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   }
@@ -59,10 +63,11 @@
       const status = await api("/api/omniroute/status");
       const badge = $("omniroute-status");
       if (status.running) {
+        state.isStartingOmniRoute = false;
         badge.textContent = `OmniRoute Online (${status.port})`;
         badge.className = "status-pill online";
         refreshCombos();
-      } else {
+      } else if (!state.isStartingOmniRoute) {
         badge.textContent = "OmniRoute Parado";
         badge.className = "status-pill offline";
         $("omniroute-combos").innerHTML = "";
@@ -1157,31 +1162,47 @@
   // ---------------- Event Wiring ----------------
   function wireEvents() {
     $("btn-omni-start").addEventListener("click", async () => {
+      if (state.isStartingOmniRoute) return;
       const btn = $("btn-omni-start");
       const badge = $("omniroute-status");
+      state.isStartingOmniRoute = true;
       btn.disabled = true;
+      const startedAt = Date.now();
       badge.textContent = "A arrancar OmniRoute...";
       badge.className = "status-pill offline";
       try {
         const res = await api("/api/omniroute/start", { method: "POST", body: "{}" });
         if (!res.ok) {
+          state.isStartingOmniRoute = false;
           badge.textContent = res.message || "Falha ao arrancar";
           return;
         }
-        for (let i = 0; i < 30; i++) {
+        if (res.alreadyRunning) {
+          state.isStartingOmniRoute = false;
+          await refreshOmniRoute();
+          await refreshActivity();
+          return;
+        }
+        for (let i = 0; i < 40; i++) {
           await new Promise((r) => setTimeout(r, 1500));
+          const secs = Math.round((Date.now() - startedAt) / 1000);
+          badge.textContent = `A arrancar OmniRoute... (${secs}s)`;
           const st = await api("/api/omniroute/status").catch(() => null);
           if (st?.running) {
+            state.isStartingOmniRoute = false;
             await refreshOmniRoute();
             await refreshActivity();
             return;
           }
         }
+        state.isStartingOmniRoute = false;
         await refreshOmniRoute();
       } catch (err) {
-        badge.textContent = "OmniRoute Erro";
+        state.isStartingOmniRoute = false;
+        badge.textContent = err.message.includes("401") ? "Recarrega a pagina (F5)" : "OmniRoute Erro";
         appendLogLine(`[erro] Arrancar OmniRoute: ${err.message}`);
       } finally {
+        state.isStartingOmniRoute = false;
         btn.disabled = false;
       }
     });

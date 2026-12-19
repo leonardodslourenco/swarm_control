@@ -1,30 +1,26 @@
-# Critic Review T-02: Implementar slugify e wordFrequency em src/textUtils.mjs
+# Critic Review T-02 - Implement slugify and wordFrequency in src/textUtils.mjs
 
-## Veredito
+## Verdict
 VEREDICTO: APROVADO
 
-## Auditoria da Tarefa T-02 (branch task/T-02) contra .swarm/CONTRACTS.md e .swarm/SPEC.md
+## Audit of Task T-02 (branch `task/T-02`) against `.swarm/CONTRACTS.md` and `.swarm/SPEC.md`
 
-### 1. Conformidade com Contrato - Todos os invariantes verificados:
-- **Assinaturas de exportação**: `export function slugify(text)` e `export function wordFrequency(text)` ✓
-- **Validação de entrada**: lança TypeError se `typeof text !== "string"` em ambas ✓
-- **slugify**: normaliza acentos (NFD), remove diacríticos, substitui não-alfanuméricos por hífen único, remove hífen inicial/final ✓
-- **wordFrequency**: extrai tokens `[a-z0-9]+`, conta frequências, devolve objeto simples; vazio/sem tokens devolve `{}` ✓
-- **Exemplos do contrato**: `"Olá, Mundo 2026!"` → `"ola-mundo-2026"` ✓; `"Ação, ação! Teste 123 teste."` → `{ acao: 2, teste: 2, 123: 1 }` ✓
+### 1. Contract Compliance
+- **Export signatures:** `export function slugify(text)` and `export function wordFrequency(text)`
+- **Input validation:** throws `TypeError` when `typeof text !== "string"` in both functions
+- **`slugify`:** normalizes accents (NFD), strips diacritics, replaces non-alphanumerics with a single hyphen, trims leading/trailing hyphens
+- **`wordFrequency`:** extracts `[a-z0-9]+` tokens, counts frequencies, returns plain object (`{}` when empty/no tokens)
+- **Contract examples verified:** `"Olá, Mundo 2026!"` -> `"ola-mundo-2026"`, `"Ação, ação! Teste 123 teste."` -> `{ acao: 2, teste: 2, 123: 1 }`
 
-### 2. Restrição de arquivos permitidos
-- Apenas `src/textUtils.mjs` foi modificado (mais o handoff esperado `.swarm/handoffs/T-02.md`)
-- Zero sobreposição de arquivos com T-01
+### 2. Allowed Files Scope
+- Only `src/textUtils.mjs` and `.swarm/handoffs/T-02.md` were modified
+- Zero file overlap with `T-01`
 
-### 3. Qualidade do código / Correção
-- Implementação correta e corresponde ao contrato exatamente
-- Casos de borda (string vazia, sem tokens, entrada não-string) tratados corretamente
-- Uso de `Object.prototype.hasOwnProperty.call` para segurança contra prototype pollution
+### 3. Code Quality and Correctness
+- Matches contract invariants and edge cases (empty string, no tokens, non-string input)
+- Uses `Object.prototype.hasOwnProperty.call` to prevent prototype collisions
 
-### 4. Handoff
-- `.swarm/handoffs/T-02.md` existe com status PASS e documentação adequada
+### 4. Handoff and Gate 1
+- `.swarm/handoffs/T-02.md` exists with `PASS` status (3/3 tests passing)
 
-### 5. Portão 1 (Executor)
-- Testes passam: 3/3 ✓
-
-**Nenhuma violação encontrada. Tarefa aprovada para integração.**
+No violations found. Approved for integration.

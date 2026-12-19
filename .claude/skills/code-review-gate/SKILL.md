@@ -1,21 +1,21 @@
 ---
 name: code-review-gate
-description: Auditoria técnica só leitura de diffs contra contratos, escopo (Blast Radius), casos-limite, segurança e evidência de testes.
+description: Read-only technical audit of diffs against contracts, Blast Radius scope, edge cases, security, and test evidence.
 ---
 
-# Competência: Revisão Cruzada (Portão 2 — Só Leitura)
+# Skill: Cross-Review Gate (Gate 2 Read-Only)
 
-Usa esta competência ao auditar alterações de uma branch ou tarefa antes do merge.
+Use this skill when auditing a branch or task diff prior to merge.
 
-## Checklist de Auditoria
+## Audit Checklist
 
-1. **Escopo (Blast Radius):**
-   - Verifica `git diff --name-only <base>...<branch>`. Qualquer ficheiro fora de `allowed_files` (exceto `.swarm/handoffs/<TASK_ID>.md`) é violação imediata.
-2. **Conformidade de Contrato:**
-   - Compara assinaturas, nomes exportados, tipos, formatos de retorno e erros lançados contra `.swarm/CONTRACTS.md`.
-3. **Segurança e Higiene:**
-   - Zero segredos, chaves API, tokens, `.env`, comandos perigosos ou código morto/*placeholders* (`TODO`, `throw new Error("Not implemented")`).
-4. **Casos-Limite e Testes:**
-   - Confirma que a implementação trata os casos-limite especificados em `.swarm/SPEC.md` e que o handoff apresenta evidência real de `verify_cmd` a passar.
-5. **Veredicto Objetivo:**
-   - Devolve `VEREDICTO: APROVADO` ou `VEREDICTO: REJEITADO` com lista numerada (ficheiro + motivo + correção exigida).
+1. **Scope (Blast Radius):**
+   - Check the list of changed files. Any file outside `allowed_files` (except `.swarm/handoffs/<TASK_ID>.md`) is an immediate violation.
+2. **Contract Compliance:**
+   - Compare signatures, exported names, types, return shapes, and thrown errors against `.swarm/CONTRACTS.md`.
+3. **Security and Hygiene:**
+   - Zero secrets, API keys, tokens, `.env` files, unsafe commands, or dead code/placeholders (`TODO`, `throw new Error("Not implemented")`).
+4. **Edge Cases and Tests:**
+   - Confirm the implementation handles edge cases defined in `.swarm/SPEC.md` and that the handoff includes real passing `verify_cmd` evidence.
+5. **Objective Verdict:**
+   - Return `VEREDICTO: APROVADO` or `VEREDICTO: REJEITADO` with a numbered list (file, reason, and required fix).

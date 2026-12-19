@@ -1,25 +1,25 @@
 ---
 name: swarm-architect
-description: Decompor um projeto ou funcionalidade completa no trio Blackboard (.swarm/SPEC.md, .swarm/CONTRACTS.md, .swarm/TASKS.json) com DAG válido, allowed_files disjuntos e verify_cmd determinístico.
+description: Decompose a project or feature into the Blackboard trio (.swarm/SPEC.md, .swarm/CONTRACTS.md, .swarm/TASKS.json) with a valid DAG, disjoint allowed_files, and deterministic verify_cmd.
 ---
 
-# Competência: Arquiteto de Swarm (Nível 0 — Blackboard)
+# Skill: Swarm Architect (Level 0 Blackboard)
 
-Usa esta competência quando precisares de planear um projeto completo ou uma nova funcionalidade para execução pelo *swarm*.
+Use this skill when planning a full project or new feature for swarm execution.
 
-## Checklist Obrigatória
+## Mandatory Checklist
 
-1. **`.swarm/SPEC.md` (Visão e Critérios):**
-   - Define o objetivo, stack/runtime, requisitos funcionais, não-funcionais e o comando global de testes.
-2. **`.swarm/CONTRACTS.md` (Contratos Congelados):**
-   - Especifica assinaturas exatas (nomes de ficheiros, símbolos exportados, parâmetros, tipos de retorno, exceções e invariantes).
-   - Deve ser suficientemente preciso para que dois módulos construídos em paralelo encaixem sem comunicação direta entre executores.
-3. **`.swarm/TASKS.json` (DAG + Topologia em Diamante):**
-   - Cada tarefa tem obrigatoriamente: `id`, `title`, `description`, `status` (`"pending"`), `depends_on`, `allowed_files`, `verify_cmd`, `attempts` (`0`).
-   - **Disjunção por vaga:** tarefas sem relação de dependência que possam correr juntas **nunca** podem partilhar ficheiros em `allowed_files`.
-   - **Granularidade certa:** cada tarefa deve ter 1 a 3 ficheiros em `allowed_files` e ser concluível em <= 15 turnos.
-   - **Integração em vaga própria:** módulos que ligam vários componentes entram numa tarefa posterior com `depends_on` explícito (ex.: `["T-01", "T-02"]`).
-4. **Testes Congelados Antes da Vaga 1:**
-   - Sempre que possível, cria os ficheiros de teste e stubs mínimos antes da primeira vaga para que `verify_cmd` valide o contrato real sem deixar o executor enfraquecer testes.
-5. **Validação Final:**
-   - Corre `node scripts/swarm-run.mjs --dry-run` para confirmar que o DAG não tem ciclos, dependências inexistentes nem sobreposições.
+1. **`.swarm/SPEC.md` (Vision and Acceptance Criteria):**
+   - Define the goal, stack/runtime, functional and non-functional requirements, and global test command.
+2. **`.swarm/CONTRACTS.md` (Frozen Contracts):**
+   - Specify exact signatures (file paths, exported symbols, parameters, return types, exceptions, and invariants).
+   - Must be precise enough that two parallel modules integrate cleanly without direct communication between executors.
+3. **`.swarm/TASKS.json` (DAG + Diamond Topology):**
+   - Every task must define: `id`, `title`, `description`, `status` (`"pending"`), `depends_on`, `allowed_files`, `verify_cmd`, `attempts` (`0`).
+   - **Disjoint waves:** independent tasks that can run in parallel must **never** overlap in `allowed_files`.
+   - **Right granularity:** each task should own 1 to 3 files in `allowed_files` and fit within <= 15 turns.
+   - **Dedicated integration wave:** modules that wire multiple components together go in a downstream task with explicit `depends_on` (for example `["T-01", "T-02"]`).
+4. **Frozen Tests Before Wave 1:**
+   - Whenever possible, create test files and minimal stubs before Wave 1 so `verify_cmd` validates the real contract without allowing executors to weaken tests.
+5. **Final Validation:**
+   - Run `node scripts/swarm-run.mjs --dry-run` to confirm the DAG has no cycles, missing dependencies, or file overlaps.

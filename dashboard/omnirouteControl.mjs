@@ -99,7 +99,8 @@ export async function startOmniRoute(options = {}) {
 
   const omniBin = findOmniRouteBin();
   if (omniBin) {
-    const dataDir = path.join(os.homedir(), "tools", "omniroute", "data");
+    const omniRoot = path.join(os.homedir(), "tools", "omniroute");
+    const dataDir = path.join(omniRoot, "data");
     const env = {
       ...process.env,
       DATA_DIR: dataDir,
@@ -111,10 +112,12 @@ export async function startOmniRoute(options = {}) {
       PORT: String(port),
       REQUIRE_API_KEY: "true",
     };
+    const spawnOpts = { detached: true, stdio: "ignore", windowsHide: true, env };
+    if (fs.existsSync(omniRoot)) spawnOpts.cwd = omniRoot;
     const child = spawn(
       process.execPath,
       [omniBin, "serve", "--port", String(port), "--no-open", "--no-tray"],
-      { detached: true, stdio: "ignore", windowsHide: true, env }
+      spawnOpts
     );
     child.unref?.();
     return {

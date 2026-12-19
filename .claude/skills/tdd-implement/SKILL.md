@@ -1,23 +1,23 @@
 ---
 name: tdd-implement
-description: Implementar código com disciplina TDD estrita a partir de contratos (.swarm/CONTRACTS.md), handoffs de dependências e verificação determinística (verify_cmd).
+description: Implement code with strict TDD discipline from frozen contracts (.swarm/CONTRACTS.md), dependency handoffs, and deterministic verification (verify_cmd).
 ---
 
-# Competência: Implementação TDD Determinística
+# Skill: Deterministic TDD Implementation
 
-Usa esta competência ao implementar um módulo ou tarefa (tanto em modo rápido como em *worktree* do *swarm*).
+Use this skill when implementing a module or task (both in fast-lane mode and inside a swarm worktree).
 
-## Fluxo Obrigatório
+## Mandatory Flow
 
-1. **Carregar Contexto Mínimo Certo:**
-   - Lê `.swarm/CONTRACTS.md` na secção da tarefa, os handoffs das dependências (`depends_on`) e os testes alvo.
-2. **Confirmar Red (se testes existirem):**
-   - Corre `verify_cmd` uma vez para ver exatamente o que falta ou falha.
-3. **Implementar Apenas o Necessário:**
-   - Escreve código limpo, modular e estritamente dentro de `allowed_files`.
-   - Trata todos os casos-limite definidos no contrato (inputs inválidos, vazios, tipos errados, empates).
-   - Nunca introduzas dependências externas sem estarem previstas no contrato.
-4. **Confirmar Green (Portão 1):**
-   - Executa `verify_cmd` e confirma saída 100% verde (`0` falhas).
-5. **Registar Handoff Útil para Tarefas Futuras:**
-   - Se a tarefa pertencer ao *swarm*, escreve `.swarm/handoffs/<TASK_ID>.md` de forma curta (< 30 linhas) indicando: o que foi implementado, decisões técnicas relevantes para tarefas dependentes e a saída exata de `verify_cmd`.
+1. **Load Minimal Relevant Context:**
+   - Read the relevant section of `.swarm/CONTRACTS.md`, handoffs from dependencies (`depends_on`), and target tests.
+2. **Confirm Red (if tests exist):**
+   - Run `verify_cmd` once to observe exactly what is missing or failing.
+3. **Implement Only What Is Needed:**
+   - Write clean, modular code strictly inside `allowed_files`.
+   - Handle every edge case defined in the contract (invalid inputs, empty values, wrong types, tie-breaking).
+   - Never introduce external dependencies not specified in the contract.
+4. **Confirm Green (Gate 1):**
+   - Run `verify_cmd` and confirm 100% passing output (`0` failures).
+5. **Record Useful Handoff for Downstream Tasks:**
+   - If the task belongs to a swarm, write a short `.swarm/handoffs/<TASK_ID>.md` (< 30 lines) covering what was implemented, key technical decisions for dependent tasks, and the exact `verify_cmd` output.
