@@ -1,32 +1,32 @@
-# SPEC — Swarm Control Dashboard (Localhost)
+# SPEC - Swarm Control Dashboard (Localhost)
 
-## 1. Objetivo
-Construir uma **Dashboard web local e ultra-leve** (Node.js nativo + HTML/CSS/JS puro, **0 dependências npm**) para controlar todo o fluxo do *Swarm* (OmniRoute + Projetos + Gerador de Contexto Arquiteto + Execução de Vagas e Handoffs) sem ter de correr comandos manualmente no terminal.
+## 1. Objective
+Build a **lightweight local web dashboard** (native Node.js + vanilla HTML/CSS/JS, **zero npm dependencies**) to control the full Swarm workflow (OmniRoute, Projects, Architect context generator, Wave execution, and Handoffs) without running terminal commands manually.
 
-## 2. Requisitos Funcionais
-1. **Controlo do Gateway OmniRoute (`127.0.0.1:20128`):**
-   - Verificar se o OmniRoute está ativo (`running: true/false`).
-   - Arrancar e parar o OmniRoute usando os scripts locais em `~/tools/start-omniroute.ps1` e `~/tools/stop-omniroute.ps1`.
-   - Consultar os combos configurados (`swarm-exec`, `swarm-critic`) via API local do OmniRoute sem nunca expor o token interno ao browser.
-2. **Gestor de Projetos (Abrir ou Criar Novo):**
-   - Registar/listar pastas de projetos locais num registo privado fora do Git (`~/.config/omniroute/projects.json`).
-   - Criar um novo projeto de raiz e copiar automaticamente o template do Swarm (`CLAUDE.md`, `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`, `scripts/hooks/`, `scripts/swarm-run.mjs`, `.gitignore`, `.claudeignore`, `.swarm/handoffs/`), inicializando `git init`.
-   - Ler, editar e fazer commit dos ficheiros do Blackboard (`.swarm/SPEC.md`, `.swarm/CONTRACTS.md`, `.swarm/TASKS.json`) e visualizar `.swarm/handoffs/*.md`.
-3. **Gerador de Contexto (Nível 0 — Arquiteto):**
-   - Construir o prompt de Arquiteto (Topologia em Diamante, vagas disjuntas de max 3 tarefas, contratos congelados, `verify_cmd` determinístico) a partir do objetivo/stack/restrições do utilizador.
-   - Executar o gerador via `claude` ligado ao OmniRoute isolado, extrair os 3 blocos (`SPEC.md`, `CONTRACTS.md`, `TASKS.json`) e devolvê-los prontos a rever/guardar/commitar na UI.
-4. **Controlo de Execução do Swarm:**
-   - Executar `node scripts/swarm-run.mjs --dry-run`, `--wave`, `--all`, `npm test`, e abrir um terminal PowerShell com `claude-swarm` na pasta do projeto.
-   - Transmitir logs em tempo real para o browser via Server-Sent Events (SSE).
-5. **Interface Web (UI):**
-   - Painel limpo em português, tema escuro, responsivo, 100% offline (sem CDNs externos), com secções para OmniRoute, Projetos, Tarefas/Execução+Logs, Gerador de Contexto e Handoffs.
+## 2. Functional Requirements
+1. **OmniRoute Gateway Control (`127.0.0.1:20128`):**
+   - Check whether OmniRoute is reachable (`running: true/false`).
+   - Start and stop OmniRoute via local scripts in `~/tools/start-omniroute.ps1` and `~/tools/stop-omniroute.ps1` (or direct Node invocation).
+   - Query configured combos (`swarm-exec`, `swarm-critic`) through the local OmniRoute API without ever exposing the internal token to the browser.
+2. **Project Manager (Open or Create New):**
+   - Register and list local project folders in a private registry outside Git (`~/.config/omniroute/projects.json`).
+   - Create a new project from scratch and copy the Swarm template (`CLAUDE.md`, `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`, `scripts/hooks/`, `scripts/swarm-run.mjs`, `.gitignore`, `.claudeignore`, `.swarm/handoffs/`), running `git init`.
+   - Read, edit, and commit Blackboard files (`.swarm/SPEC.md`, `.swarm/CONTRACTS.md`, `.swarm/TASKS.json`) and view `.swarm/handoffs/*.md`.
+3. **Context Generator (Level 0 Architect):**
+   - Build the Architect prompt (Diamond Topology, disjoint waves of max 3 tasks, frozen contracts, deterministic `verify_cmd`) from user goal, stack, and constraints.
+   - Run the generator via `claude` routed through isolated OmniRoute env, extract the 3 blocks (`SPEC.md`, `CONTRACTS.md`, `TASKS.json`), and return them ready to review, save, and commit in the UI.
+4. **Swarm Execution Control:**
+   - Run `node scripts/swarm-run.mjs --dry-run`, `--wave`, `--all`, `npm test`, and open a local PowerShell terminal in the project folder.
+   - Stream logs in real time to the browser via Server-Sent Events (SSE).
+5. **Web Interface (UI):**
+   - Clean dark theme, responsive, 100% offline (zero external CDNs), with panels for OmniRoute, Projects, Tasks/Execution+Logs, Context Generator, and Handoffs.
 
-## 3. Requisitos Não-Funcionais e Segurança (Inegociáveis)
-- **Apenas `127.0.0.1`:** O servidor HTTP DEVE escutar exclusivamente em `127.0.0.1` (porta padrão `4173`). Deve lançar erro se for tentado bind em `0.0.0.0` ou endereço não-loopback.
-- **Zero segredos expostos:** O token de `~/.config/omniroute/token` nunca pode ser enviado em respostas HTTP, logs ou HTML/JS.
-- **Zero dependências externas:** Apenas módulos built-in de Node.js (`node:http`, `node:net`, `node:fs`, `node:path`, `node:os`, `node:child_process`, `node:crypto`).
-- **Sem path traversal:** O servidor de ficheiros estáticos deve restringir rigorosamente as leituras a `dashboard/public/`.
+## 3. Non-Functional and Security Requirements (Non-Negotiable)
+- **`127.0.0.1` only:** The HTTP server must bind exclusively to `127.0.0.1` (default port `4173`) and throw an error on `0.0.0.0` or any non-loopback address.
+- **Zero secret exposure:** The token in `~/.config/omniroute/token` must never appear in HTTP responses, logs, or HTML/JS.
+- **Zero external dependencies:** Node.js built-in modules only (`node:http`, `node:net`, `node:fs`, `node:path`, `node:os`, `node:child_process`, `node:crypto`).
+- **No path traversal:** Static file serving must restrict reads strictly to `dashboard/public/`.
 
-## 4. Critérios de Aceitação
-- Todos os testes unitários em `tests/dashboard/*.test.mjs` e `tests/*.test.mjs` passam com `npm test`.
-- `node dashboard/server.mjs` arranca em `http://127.0.0.1:4173` e responde corretamente a `GET /` e `GET /api/omniroute/status`.
+## 4. Acceptance Criteria
+- All unit tests in `tests/dashboard/*.test.mjs` and `tests/*.test.mjs` pass under `npm test`.
+- `node dashboard/server.mjs` starts on `http://127.0.0.1:4173` and responds cleanly to `GET /` and `GET /api/omniroute/status`.
