@@ -71,6 +71,7 @@ const IMMUTABLE_FILES = new Set(
   [
     ".swarm/CONTRACTS.md",
     ".swarm/SPEC.md",
+    ".swarm/CONTEXT.md",
     ".swarm/TASKS.json",
     ".claude/settings.json",
   ].map(normKey)

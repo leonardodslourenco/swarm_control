@@ -289,11 +289,13 @@ export function readBlackboard(projectPath) {
 
   const specPath = path.join(swarmDir, "SPEC.md");
   const contractsPath = path.join(swarmDir, "CONTRACTS.md");
+  const contextPath = path.join(swarmDir, "CONTEXT.md");
   const tasksPath = path.join(swarmDir, "TASKS.json");
   const handoffsDir = path.join(swarmDir, "handoffs");
 
   const spec = safeReadContainedFile(resolved, specPath);
   const contracts = safeReadContainedFile(resolved, contractsPath);
+  const context = safeReadContainedFile(resolved, contextPath);
   const tasksRaw = safeReadContainedFile(resolved, tasksPath);
 
   let tasks = [];
@@ -331,10 +333,10 @@ export function readBlackboard(projectPath) {
 
   const exists = fs.existsSync(swarmDir);
 
-  return { exists, spec, contracts, tasksRaw, tasks, handoffs, gitStatus };
+  return { exists, spec, contracts, context, tasksRaw, tasks, handoffs, gitStatus };
 }
 
-export function writeBlackboardFiles(projectPath, { spec, contracts, tasksJson }) {
+export function writeBlackboardFiles(projectPath, { spec, contracts, context, tasksJson }) {
   const resolved = path.resolve(projectPath);
   const swarmDir = path.join(resolved, ".swarm");
 
@@ -362,6 +364,10 @@ export function writeBlackboardFiles(projectPath, { spec, contracts, tasksJson }
     safeWriteContainedFile(resolved, path.join(swarmDir, "CONTRACTS.md"), String(contracts));
     written.push("CONTRACTS.md");
   }
+  if (context !== undefined) {
+    safeWriteContainedFile(resolved, path.join(swarmDir, "CONTEXT.md"), String(context));
+    written.push("CONTEXT.md");
+  }
   if (tasksJson !== undefined) {
     safeWriteContainedFile(resolved, path.join(swarmDir, "TASKS.json"), String(tasksJson));
     written.push("TASKS.json");
@@ -378,7 +384,9 @@ export function commitBlackboard(projectPath, message = "chore(swarm): update bl
     return { ok: true, committed: false, output: "Não é um repositório git" };
   }
 
-  const filesToAdd = ["SPEC.md", "CONTRACTS.md", "TASKS.json"].filter((f) => fs.existsSync(path.join(swarmDir, f)));
+  const filesToAdd = ["SPEC.md", "CONTRACTS.md", "CONTEXT.md", "TASKS.json"].filter((f) =>
+    fs.existsSync(path.join(swarmDir, f))
+  );
 
   if (filesToAdd.length === 0) {
     return { ok: true, committed: false, output: "Sem alterações para commit." };
