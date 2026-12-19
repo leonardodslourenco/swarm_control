@@ -145,6 +145,9 @@ function readToken(tokenPath) {
   }
 }
 
+const MAX_JOBS_RETAINED = 50;
+const MAX_JOB_LOGS = 1000;
+
 export function createActionRunner(options = {}) {
   const { spawnFn, tokenPath } = options;
   const jobs = new Map();
@@ -152,7 +155,19 @@ export function createActionRunner(options = {}) {
   let jobCounter = 0;
   const listeners = new Map();
 
+  function pruneOldJobs() {
+    if (jobs.size <= MAX_JOBS_RETAINED) return;
+    for (const [k, v] of jobs) {
+      if (jobs.size <= MAX_JOBS_RETAINED) break;
+      if (v.status !== "running" && !activeChildren.has(k)) {
+        jobs.delete(k);
+        listeners.delete(k);
+      }
+    }
+  }
+
   function createJob(type, projectPath, meta = {}) {
+    pruneOldJobs();
     const id = `job-${++jobCounter}-${Date.now()}`;
     const job = {
       id,
@@ -174,6 +189,9 @@ export function createActionRunner(options = {}) {
     const job = jobs.get(jobId);
     if (job) {
       job.logs.push(line);
+      if (job.logs.length > MAX_JOB_LOGS) {
+        job.logs.splice(0, job.logs.length - MAX_JOB_LOGS);
+      }
       emit(jobId, "log", line);
     }
   }
@@ -475,7 +493,15 @@ export function createActionRunner(options = {}) {
             finalText = block.text;
             emit(id, "assistant", { text: block.text });
           } else if (block.type === "tool_use" && block.name) {
-            emit(id, "tool", { name: block.name, input: block.input || {} });
+            const safeSummary = {};
+            if (block.input && typeof block.input === "object") {
+              if (typeof block.input.file_path === "string") {
+                safeSummary.file_path = block.input.file_path.slice(0, 120);
+              } else if (typeof block.input.path === "string") {
+                safeSummary.path = block.input.path.slice(0, 120);
+              }
+            }
+            emit(id, "tool", { name: block.name, input: safeSummary });
             appendLog(id, `[tool] ${block.name}`);
           }
         }
@@ -487,7 +513,7 @@ export function createActionRunner(options = {}) {
         if (typeof ev.result === "string" && ev.result.trim()) {
           finalText = ev.result;
         } else if (ev.subtype === "error_max_turns") {
-          finalText = (finalText ? finalText + "\n\n" : "") + "⚠️ Atingiu o limite de turnos desta resposta. Escreve **\"continua\"** para retomar exatamente de onde parou.";
+          finalText = (finalText ? finalText + "\n\n" : "") + "Atingiu o limite de turnos desta resposta. Escreve **\"continua\"** para retomar exatamente de onde parou.";
           emit(id, "assistant", { text: finalText });
         }
       }
@@ -563,15 +589,16 @@ export function createActionRunner(options = {}) {
       "-p",
     ];
 
+    const safeEnv = { ...buildSafeBaseEnv(), ...env };
     const child = spawnFn
       ? spawnFn("claude", cliArgs, {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           stdio: ["pipe", "pipe", "pipe"],
         })
       : spawn("claude", cliArgs, {
           cwd: projectPath,
-          env: { ...process.env, ...env },
+          env: safeEnv,
           shell: process.platform === "win32",
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,

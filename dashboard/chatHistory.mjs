@@ -10,6 +10,10 @@ function encodeClaudeProjectDir(projectPath) {
   return path.resolve(projectPath).replace(/[^a-zA-Z0-9]/g, "-");
 }
 
+const MAX_JSONL_BYTES = 10 * 1024 * 1024; // 10 MiB
+const MAX_CHAT_MESSAGES = 200;
+const MAX_MESSAGE_CHARS = 65_536;
+
 function readStore(storePath = DEFAULT_STORE_PATH) {
   try {
     if (fs.existsSync(storePath)) {
@@ -17,14 +21,21 @@ function readStore(storePath = DEFAULT_STORE_PATH) {
       if (Array.isArray(parsed)) return parsed;
     }
   } catch {
-    // ignore corrupt store
+    try {
+      const backup = `${storePath}.corrupt.${Date.now()}`;
+      fs.renameSync(storePath, backup);
+    } catch {
+      // ignore backup error
+    }
   }
   return [];
 }
 
 function writeStore(chats, storePath = DEFAULT_STORE_PATH) {
   fs.mkdirSync(path.dirname(storePath), { recursive: true });
-  fs.writeFileSync(storePath, JSON.stringify(chats, null, 2), "utf8");
+  const tmpPath = `${storePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(chats, null, 2), "utf8");
+  fs.renameSync(tmpPath, storePath);
 }
 
 function extractTextFromContent(content) {
@@ -42,6 +53,17 @@ function extractTextFromContent(content) {
 function parseClaudeJsonlSession(filePath) {
   const sessionId = path.basename(filePath, ".jsonl");
   const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size > MAX_JSONL_BYTES) {
+    return {
+      id: `cli:${sessionId}`,
+      sessionId,
+      source: "cli",
+      title: `Sessao CLI (${sessionId.slice(0, 8)})`,
+      updatedAt: stat.mtime.toISOString(),
+      messageCount: 0,
+      messages: [],
+    };
+  }
   const messages = [];
   let title = "";
 
@@ -160,28 +182,51 @@ export function getChat(projectPath, chatId, options = {}) {
     const rel = path.relative(cliDir, filePath);
     if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
     if (!fs.existsSync(filePath)) return null;
-    return parseClaudeJsonlSession(filePath);
+    try {
+      const realCliDir = fs.realpathSync(cliDir);
+      const realFilePath = fs.realpathSync(filePath);
+      const realRel = path.relative(realCliDir, realFilePath);
+      if (realRel.startsWith("..") || path.isAbsolute(realRel)) return null;
+      return parseClaudeJsonlSession(realFilePath);
+    } catch {
+      return null;
+    }
   }
 
   const saved = readStore(storePath);
-  return saved.find((c) => c.id === chatId) || null;
+  const found = saved.find((c) => c.id === chatId) || null;
+  if (!found) return null;
+  if (typeof projectPath === "string" && projectPath.trim() && found.projectPath) {
+    if (path.resolve(found.projectPath).toLowerCase() !== path.resolve(projectPath).toLowerCase()) {
+      return null;
+    }
+  }
+  return found;
 }
 
 export function saveChat(chat, options = {}) {
   const { storePath = DEFAULT_STORE_PATH } = options;
-  if (!chat || !chat.id || !chat.projectPath) {
-    return { ok: false, error: "id e projectPath são obrigatórios" };
+  if (!chat || typeof chat.id !== "string" || !chat.id.trim() || typeof chat.projectPath !== "string" || !chat.projectPath.trim()) {
+    return { ok: false, error: "id e projectPath sao obrigatorios" };
   }
 
   const chats = readStore(storePath);
   const idx = chats.findIndex((c) => c.id === chat.id);
+  const rawMessages = Array.isArray(chat.messages) ? chat.messages.slice(-MAX_CHAT_MESSAGES) : [];
+  const safeMessages = rawMessages.map((m) => ({
+    role: m && m.role === "user" ? "user" : "assistant",
+    text: String(m?.text || "").slice(0, MAX_MESSAGE_CHARS),
+    ...(m?.meta ? { meta: String(m.meta).slice(0, 120) } : {}),
+    ...(Array.isArray(m?.tools) ? { tools: m.tools.slice(0, 50).map((t) => String(t).slice(0, 80)) } : {}),
+  }));
+
   const record = {
-    id: chat.id,
+    id: chat.id.trim().slice(0, 128),
     projectPath: path.resolve(chat.projectPath),
-    sessionId: chat.sessionId || "",
-    title: chat.title || "Conversa",
+    sessionId: typeof chat.sessionId === "string" ? chat.sessionId.slice(0, 128) : "",
+    title: String(chat.title || "Conversa").slice(0, 160),
     updatedAt: new Date().toISOString(),
-    messages: Array.isArray(chat.messages) ? chat.messages : [],
+    messages: safeMessages,
   };
 
   if (idx >= 0) chats[idx] = record;
@@ -193,9 +238,16 @@ export function saveChat(chat, options = {}) {
 }
 
 export function deleteChat(chatId, options = {}) {
-  const { storePath = DEFAULT_STORE_PATH } = options;
+  const { storePath = DEFAULT_STORE_PATH, projectPath = "" } = options;
   const chats = readStore(storePath);
-  const filtered = chats.filter((c) => c.id !== chatId);
+  const normProject = projectPath ? path.resolve(projectPath).toLowerCase() : "";
+  const filtered = chats.filter((c) => {
+    if (c.id !== chatId) return true;
+    if (normProject && c.projectPath && path.resolve(c.projectPath).toLowerCase() !== normProject) {
+      return true;
+    }
+    return false;
+  });
   writeStore(filtered, storePath);
   return { ok: true, deleted: filtered.length !== chats.length };
 }

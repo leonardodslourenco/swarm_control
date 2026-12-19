@@ -27,11 +27,23 @@ if (!targetRaw) {
   process.exit(0);
 }
 
-const absTarget = path.isAbsolute(targetRaw)
+const cwd = fs.realpathSync(path.resolve(process.cwd()));
+const candidateTarget = path.isAbsolute(targetRaw)
   ? path.resolve(targetRaw)
-  : path.resolve(process.cwd(), targetRaw);
+  : path.resolve(cwd, targetRaw);
 
-if (!fs.existsSync(absTarget)) {
+if (!fs.existsSync(candidateTarget)) {
+  process.exit(0);
+}
+
+const absTarget = fs.realpathSync(candidateTarget);
+const rel = path.relative(cwd, absTarget);
+if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  process.exit(0);
+}
+
+const stat = fs.statSync(absTarget);
+if (!stat.isFile() || stat.size > 2 * 1024 * 1024) {
   process.exit(0);
 }
 
